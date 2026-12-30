@@ -27,6 +27,20 @@ docker compose up -d --build
 Inside a container `localhost` is the container itself, so write the host's address in `.env`. To
 update, `git pull` and run the last line again.
 
+Or as a service on a small Debian machine or LXC, without Docker. It gets a user of its own and may
+listen on port 80:
+
+```
+apt install python3 git
+git clone https://github.com/mews-se/evlog-web.git /opt/evlog-web
+cd /opt/evlog-web
+cp .env.example /etc/evlog-web.env    # your addresses, and BIND=0.0.0.0 and PORT=80
+cp evlog-web.service /etc/systemd/system/
+systemctl enable --now evlog-web
+```
+
+To update, `git pull` in `/opt/evlog-web` and `systemctl restart evlog-web`.
+
 Without any addresses it shows the app's example data, and so does `?demo` in the address on a
 server that has the real thing.
 

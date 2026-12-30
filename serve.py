@@ -149,6 +149,8 @@ def ask(name, params):
 
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # a phone that goes to sleep leaves its connection open
+    timeout = 60
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(Path(__file__).parent / "web"), **kwargs)

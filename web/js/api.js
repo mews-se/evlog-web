@@ -165,5 +165,8 @@ export async function tessieCosts(charges, alone) {
   return knownCosts
 }
 
+// where the server's own pages are, for the links to them
+const address = url => !demo && /^https?:\/\//.test(url) ? url : null
+export const teslamate = address(config.teslamate), grafana = address(config.grafana)
 // where a charge's cost is typed in; TeslaMate keeps it per charge
-export const costPage = id => !demo && /^https?:\/\//.test(config.teslamate) ? `${config.teslamate}/charge-cost/${id}` : null
+export const costPage = id => teslamate && `${teslamate}/charge-cost/${id}`

@@ -49,8 +49,8 @@ server that has the real thing.
 | Variable | |
 |---|---|
 | `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
-| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: battery health, tyre pressures, countries, tracks, battery heater, peak charging power. Optional |
-| `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
+| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: battery health, tyre pressures, countries, tracks, battery heater, peak charging power. The overview links to it too, so give an address the browser reaches as well. Optional |
+| `TESLAMATE_URL` | TeslaMate itself, for the link to it and from a charge's cost to the page where it is typed in. Optional |
 | `TESSIE_TOKEN` | A key to [Tessie](https://tessie.com)'s API, for what TeslaMate does not know: the cost of charges that have none, the battery's temperature and the car's own configuration. Optional |
 | `BIND`, `PORT` | `127.0.0.1` and `8767`. The image listens on every address |
 

@@ -1,6 +1,7 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
 import { tile, linkTile, failure } from './parts.js'
+import { footer } from './footer.js'
 import * as api from './api.js'
 import * as f from './format.js'
 import { packTemps } from './model.js'
@@ -133,7 +134,7 @@ function draw(pane, reachable) {
     </div></header>
     <div class="overview">${batteryCard(status, extras)}${tiles(status, extras)}
       ${status.car_versions?.update_available && html`<p class="banner purple">${icon('downDisc')}Software update available${status.car_versions.update_version && ` (${status.car_versions.update_version})`}</p>`}
-    </div>`}`
+    </div>${footer(extras.thisCar)}`}`
   if (markup !== drawn) pane.innerHTML = drawn = markup
 }
 
@@ -148,7 +149,7 @@ export async function showOverview(pane) {
   }
   draw(pane, reachable)
   // the heater changes by the hour, the rest by the year
-  const wanted = ['marketingName', 'countries', 'health'].filter(key => extras[key] == null)
+  const wanted = ['marketingName', 'countries', 'health', 'thisCar'].filter(key => extras[key] == null)
   const answers = await Promise.all([api.heaterNow(), ...wanted.map(key => api[key]().catch(() => null))])
   extras.heater = answers.shift()
   wanted.forEach((key, i) => { extras[key] = answers[i] })

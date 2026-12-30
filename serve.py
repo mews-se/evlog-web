@@ -7,7 +7,7 @@ sends one, and the Tessie key stays here.
 
 TESLAMATEAPI_URL   http://host:8080, the example data is shown without it
 GRAFANA_URL        http://host:3000, optional
-TESLAMATE_URL      http://host:4000, optional, for the link to a charge's cost
+TESLAMATE_URL      http://host:4000, optional, for the links to it
 TESSIE_TOKEN       a key to Tessie's API, optional
 BIND, PORT         127.0.0.1 and 8767
 """
@@ -350,7 +350,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if url.path == "/config.json":
                 return self.reply(200, json.dumps({
-                    "demo": not API, "grafana": bool(GRAFANA), "tessie": bool(TESSIE_TOKEN), "teslamate": TESLAMATE,
+                    "demo": not API, "grafana": GRAFANA, "tessie": bool(TESSIE_TOKEN), "teslamate": TESLAMATE,
                 }).encode())
             if url.path.startswith("/api/"):
                 if not API or not API_PATHS.fullmatch(url.path):

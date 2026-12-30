@@ -6,8 +6,9 @@ like the app, on a big screen the list stands beside whatever is chosen in it.
 
 It has the overview, the timeline with a page for every drive and charge, and the statistics: weeks,
 months and years against the ones before, charging costs, destinations, consumption by temperature
-and speed, and records. Settings and the pages behind the overview's tiles are not here yet. It
-shows one car, in kilometres, Celsius and kronor.
+and speed, and records. Behind the overview's tiles are the battery's health, the tyre pressures, the
+countries, the software versions, the car's specification, a map of how far the charge reaches and
+one of where the car has been. It shows one car, in kilometres, Celsius and kronor.
 
 ## Running it
 
@@ -48,7 +49,7 @@ server that has the real thing.
 | Variable | |
 |---|---|
 | `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
-| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: degradation, country, battery heater, peak charging power. Optional |
+| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: battery health, tyre pressures, countries, tracks, battery heater, peak charging power. Optional |
 | `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
 | `BIND`, `PORT` | `127.0.0.1` and `8767`. The image listens on every address |
 
@@ -57,7 +58,8 @@ queries written in the file; the browser cannot send a query of its own.
 
 There is no login. Anyone who reaches the page sees where the car has been, so keep it on your own
 network or behind a VPN. The map tiles come from OpenStreetMap, which can tell roughly which areas
-are looked at.
+are looked at. The Superchargers come from [supercharge.info](https://supercharge.info); the server
+fetches the whole list once a day, so the site is not told where the car is.
 
 ## License
 

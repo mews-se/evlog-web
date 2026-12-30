@@ -1,7 +1,7 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
 import { failure } from './parts.js'
-import { driveBody, chargeBody, chargeSummary } from './rows.js'
+import { daySection, chargeSummary } from './rows.js'
 import * as api from './api.js'
 import * as f from './format.js'
 import * as m from './model.js'
@@ -14,31 +14,6 @@ function periodStart(period) {
   const today = startOf('day', Date.now())
   return { week: step('week', today, -1), month: step('month', today, -1), year: startOf('year', today) }[period] ?? null
 }
-
-const quiet = (title, figures, below) => html`<p><span>${title}</span><span class="push num second">${figures}</span></p>
-  ${below && html`<p class="second"><span class="cut">${below}</span></p>`}`
-
-const row = {
-  drive: e => html`<a class="entry" href="#/${e.route}">${icon('carDisc', 'mark blue')}<div class="body">${driveBody(e.drive, e.heated)}</div>${icon('right', 'third')}</a>`,
-  charge: e => html`<a class="entry" href="#/${e.route}">${icon('boltDisc', `mark ${e.group.isDC ? 'red' : 'green'}`)}<div class="body">${chargeBody(e.group, e.heated)}</div>${icon('right', 'third')}</a>`,
-  park: e => html`<div class="entry quiet">${icon('parkDisc', 'mark gray')}<div class="body">${quiet(`Parked ${f.duration(e.minutes)}`,
-    [e.drop && `−${e.drop} %`, e.kWh != null && f.energy(e.kWh)].filter(Boolean).join(' · '), e.place)}</div></div>`,
-  missing: e => html`<div class="entry quiet">${icon('questionDisc', 'mark gray')}<div class="body">${quiet(`No data for ${f.duration(e.minutes)}`,
-    f.distance(e.km), e.from && e.to && `${e.from} → ${e.to}`)}</div></div>`,
-  update(e) {
-    const version = e.update.version?.split(' ')[0]
-    const body = html`${icon('downDisc', 'mark purple')}<div class="body">${quiet(`Updated to ${version || '–'}`,
-      e.end != null && f.duration((e.end - e.start) / 6e4), `${f.time(e.start)} – ${f.time(e.end)}`)}</div>`
-    return version
-      ? html`<a class="entry quiet" target="_blank" rel="noopener" href="https://www.notateslaapp.com/software-updates/version/${encodeURIComponent(version)}/release-notes">${body}${icon('link', 'third')}</a>`
-      : html`<div class="entry quiet">${body}</div>`
-  },
-}
-
-const day = d => html`<section class="day"><h2><span class="cut">${f.day(d.date)}</span>
-    ${d.km != null && html`<span class="num">${icon('road')}${f.distance(d.km, d.km < 10 ? 1 : 0)}</span>`}
-    ${d.kWh != null && html`<span class="num">${icon('bolt')}${f.kwh(d.kWh)}</span>`}</h2>
-  <div class="card rows">${d.entries.map(e => row[e.kind](e))}</div></section>`
 
 export class Timeline {
   filter = 'all'
@@ -118,7 +93,7 @@ export class Timeline {
     const from = periodStart(this.period) ?? days.at(-1)?.entries.at(-1).start
     this.pane.querySelector('#reach').textContent = from == null ? '' : `From ${f.shortDate(from)}`
     this.pane.querySelector('#days').innerHTML = days.length
-      ? html`${this.filter === 'charge' && chargeSummary(this.groups, periods[this.period])}${days.map(day)}
+      ? html`${this.filter === 'charge' && chargeSummary(this.groups, periods[this.period])}${days.map(d => daySection(d))}
         <p class="foot">${this.period === 'all' ? 'That is everything TeslaMate has recorded.' : 'Older entries are outside the period.'}</p>`
       : html`<div class="empty">${icon('timeline')}<b>${this.period === 'all' ? 'No activity yet' : 'Nothing in this period'}</b>${this.period !== 'all' && 'Choose a longer period above.'}</div>`
     this.onChange()

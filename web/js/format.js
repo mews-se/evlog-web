@@ -42,12 +42,18 @@ const money = [0, 2].map(decimals => new Intl.NumberFormat(locale, {
 }))
 export const cost = (value, decimals = 0) => value == null ? dash : money[decimals ? 1 : 0].format(value)
 
+export const pressure = unit(' bar', 1)
 // "2,9 bar" when the four agree, "2,8–2,9 bar" when they do not
 export function pressureSpan(bars) {
   if (!bars?.length) return dash
   const low = number(Math.min(...bars), 1), high = number(Math.max(...bars), 1)
   return (low === high ? high : `${low}–${high}`) + ' bar'
 }
+
+const regions = new Intl.DisplayNames('en', { type: 'region' })
+export const country = code => regions.of(code.toUpperCase())
+// regional indicator symbols: "se" becomes the swedish flag
+export const flag = code => String.fromCodePoint(...[...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0)))
 
 export function duration(minutes) {
   if (minutes == null) return dash
@@ -72,7 +78,7 @@ const dates = options => {
     span: (from, to) => format.formatRange(from, to).replaceAll('Sept', 'Sep').replace(/(\d)–(\d)/, '$1 – $2'),
   }
 }
-const dayMonth = dates({ day: 'numeric' }), dayMonthYear = dates({ day: 'numeric', year: 'numeric' }), monthYear = dates({ year: 'numeric' })
+const dayMonth = dates({ day: 'numeric' }), dayMonthYear = dates({ day: 'numeric', year: 'numeric' }), monthYear = dates({ year: 'numeric' }), monthOnly = dates({})
 const wholeMonth = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' })
 
 export const startOfDay = at => new Date(at).setHours(0, 0, 0, 0)
@@ -92,6 +98,8 @@ export function day(at) {
 
 export const date = at => dayMonthYear.format(at)
 export const month = at => wholeMonth.format(at)
+// along an axis: the months, with the year standing in for january
+export const monthTick = at => new Date(at).getMonth() ? monthOnly.format(at) : String(new Date(at).getFullYear())
 export const dateSpan = (from, to) => dayMonthYear.span(from, to)
 
 export function monthSpan(from, to) {

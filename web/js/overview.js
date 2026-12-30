@@ -1,8 +1,9 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
-import { tile, failure } from './parts.js'
+import { tile, linkTile, failure } from './parts.js'
 import * as api from './api.js'
 import * as f from './format.js'
+import { degradation } from './wear.js'
 
 const states = {
   driving: ['Driving', 'blue', 'wheel'],
@@ -91,29 +92,30 @@ function batteryCard(status, { marketingName, heater }) {
   const range = battery.rated_battery_range
   const model = status.car_details?.model
   const variant = marketingName ?? status.car_details?.trim_badging?.toUpperCase()
-  return html`<div class="card battery">
+  return html`<a class="card battery" href="#/range">
     ${ring(level, range)}
     ${range != null && level > 0 && html`<p class="small second">≈ ${f.distance(range / level * 100, 0)} at 100 %</p>`}
     <div class="cable">${cable(status.charging_details, level)}<span class="glyphs">${glyphs(status, heater)}</span></div>
+    <p class="more"><span class="blue">${icon('map')}Estimated range</span>${icon('right', 'third')}</p>
     <p class="model"><span>${model && ['Model', model, variant].filter(Boolean).join(' ')}</span><span>${status.odometer != null && f.distance(status.odometer, 0)}</span></p>
-  </div>`
+  </a>`
 }
 
-const regions = new Intl.DisplayNames('en', { type: 'region' })
-// regional indicator symbols: "se" becomes the swedish flag
-const flag = code => String.fromCodePoint(...[...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0)))
-
-function tiles(status, { country, degradation }) {
+function tiles(status, { countries, health }) {
   const locked = status.car_status?.locked === true
   const climate = status.climate_details
+  // the last finished drive is where the car is now
+  const now = countries?.reduce((a, b) => b.last > a.last ? b : a, countries[0])
+  // a page with nothing to show has no way in
+  const way = (known, ...it) => known ? linkTile(...it) : tile(...it.slice(1))
   return html`<div class="tiles">
     ${tile(locked ? 'lock' : 'unlock', locked ? 'green' : 'orange', 'Lock', locked ? 'Locked' : 'Unlocked')}
-    ${tile('pin', 'blue', 'Location', status.car_geodata?.geofence || 'Unknown')}
+    ${linkTile('#/visited', 'pin', 'blue', 'Location', status.car_geodata?.geofence || 'Unknown')}
     ${tile('thermometer', 'teal', 'Outside / inside', `${f.temp(climate?.outside_temp)} / ${f.temp(climate?.inside_temp)}`)}
-    ${tile('tyre', lowTyre(status.tpms_details ?? {}) ? 'orange' : 'mint', 'Tyre pressure', f.pressureSpan(pressures(status.tpms_details)))}
-    ${tile('health', 'teal', 'Degradation', f.pct(degradation))}
-    ${tile('globe', 'indigo', 'Countries', country ? `${flag(country)} ${regions.of(country.toUpperCase())}` : '–')}
-    ${tile('chip', 'purple', 'Software', status.car_versions?.version?.split(' ')[0] || '–')}
+    ${linkTile('#/tyres', 'tyre', lowTyre(status.tpms_details ?? {}) ? 'orange' : 'mint', 'Tyre pressure', f.pressureSpan(pressures(status.tpms_details)))}
+    ${way(health, '#/battery', 'health', 'teal', 'Degradation', f.pct(degradation(health)))}
+    ${way(now, '#/countries', 'globe', 'indigo', 'Countries', now ? `${f.flag(now.code)} ${f.country(now.code)}` : '–')}
+    ${linkTile('#/software', 'chip', 'purple', 'Software', status.car_versions?.version?.split(' ')[0] || '–')}
     ${tile('clock', 'gray', `${carState(status)[0]} since`, f.since(status.state_since))}
   </div>`
 }
@@ -124,7 +126,7 @@ const extras = {}
 function draw(pane, reachable) {
   const [name, tint, symbol] = reachable ? carState(status) : ['No connection to the server', 'orange', 'warning']
   const markup = `${html`<header class="bar"><div class="title">
-      <h1 class="${api.demo && 'orange'}">${status.display_name || 'Overview'}</h1>
+      <h1><a class="${api.demo && 'orange'}" href="#/spec">${status.display_name || 'Overview'}${icon('down', 'second')}</a></h1>
       <span class="end"><span class="disc ${tint}" title="${name}">${icon(symbol, '', name)}</span></span>
     </div></header>
     <div class="overview">${batteryCard(status, extras)}${tiles(status, extras)}
@@ -144,8 +146,8 @@ export async function showOverview(pane) {
   }
   draw(pane, reachable)
   // the heater changes by the hour, the rest by the year
-  const wanted = ['marketingName', 'country', 'degradation'].filter(key => extras[key] == null)
-  const answers = await Promise.all([api.heaterNow(), ...wanted.map(key => api[key]())])
+  const wanted = ['marketingName', 'countries', 'health'].filter(key => extras[key] == null)
+  const answers = await Promise.all([api.heaterNow(), ...wanted.map(key => api[key]().catch(() => null))])
   extras.heater = answers.shift()
   wanted.forEach((key, i) => { extras[key] = answers[i] })
   draw(pane, reachable)

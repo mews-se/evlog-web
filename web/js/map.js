@@ -2,43 +2,64 @@ import { html } from './html.js'
 
 const tile = 256
 const minZoom = 3, maxZoom = 18
-const project = (lat, lon, zoom) => {
-  const size = tile * 2 ** zoom, s = Math.sin(lat * Math.PI / 180)
-  return [(lon + 180) / 360 * size, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size]
+// where a place lies on a world one tile wide, which doubles with every step in
+const world = ([lat, lon]) => {
+  const s = Math.sin(lat * Math.PI / 180)
+  return [(lon + 180) / 360 * tile, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * tile]
 }
 
+const pin = p => html`<div class="post fill-${p.tint} ${p.small && 'small'}" title="${p.small && p.label}">${p.icon}${!p.small && html`<span>${p.label}</span>`}</div>`
+
 // a small slippy map on OpenStreetMap's tiles: drag, pinch and buttons. the wheel only
-// zooms with ctrl or cmd held, otherwise it would swallow the page's own scrolling.
-// posts: { lat, lon, tint, icon, label }
-export function tileMap(element, { track = [], posts = [], zoom: fixed }) {
+// zooms with ctrl or cmd held, otherwise it would swallow the page's own scrolling. a
+// page that is all map has none, and says so with free.
+// tracks: [[lat, lon]…] each, rings the same with a tint, posts: { lat, lon, tint, icon, label, small }
+export function tileMap(element, { tracks = [], rings = [], posts = [], here = null, zoom: fixed, free }) {
   element.innerHTML = html`<div class="tiles-layer"></div>
-    <svg class="track" aria-hidden="true"><path class="path"/></svg>
-    ${posts.map(p => html`<div class="post fill-${p.tint}">${p.icon}<span>${p.label}</span></div>`)}
+    <svg class="track" aria-hidden="true">${rings.map(r => html`<path class="area ${r.tint}"/><path class="ring ${r.tint} ${r.dashed && 'dashed'}"/>`)}<path class="path"/></svg>
+    <div class="posts"></div>
     <div class="here" hidden></div>
     <div class="zoom"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">−</button></div>
     <a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>`
-  const layer = element.querySelector('.tiles-layer'), svg = element.querySelector('.track'), path = svg.firstElementChild
-  const marks = [...element.querySelectorAll('.post')], here = element.querySelector('.here')
+  const layer = element.querySelector('.tiles-layer'), svg = element.querySelector('.track'), path = svg.querySelector('.path')
+  const pins = element.querySelector('.posts'), dot = element.querySelector('.here')
   const images = new Map()
-  const everything = [...track, ...posts.map(p => [p.lat, p.lon])]
-  let width = 0, height = 0, zoom = null, center = null, drawn = null, spot = null
+  const outlines = rings.map(r => r.points.map(world))
+  let lines, marks, spot = here
+  let width = 0, height = 0, zoom = null, center = null, reach = null
 
-  function fit() {
-    const boxAt = z => {
-      const points = everything.map(([lat, lon]) => project(lat, lon, z))
-      const xs = points.map(p => p[0]), ys = points.map(p => p[1])
-      const min = f => f.reduce((a, b) => Math.min(a, b)), max = f => f.reduce((a, b) => Math.max(a, b))
-      return [min(xs), min(ys), max(xs), max(ys)]
+  function frame() {
+    const points = [...lines.flat(), ...outlines.flat(), ...posts.filter(p => !p.small).map(p => world([p.lat, p.lon]))]
+    if (!points.length && spot) points.push(world(spot))
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const [x, y] of points) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x)
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y)
     }
-    zoom = fixed ?? maxZoom - 1
-    if (fixed == null) {
-      const [x0, y0, x1, y1] = boxAt(0)
-      // room for a post and its name at either end
-      zoom = Math.floor(Math.log2(Math.min((width - 60) / (x1 - x0 || 1e-9), (height - 90) / (y1 - y0 || 1e-9))))
-      zoom = Math.min(16, Math.max(minZoom, zoom))
-    }
-    const [x0, y0, x1, y1] = boxAt(zoom)
-    center = [(x0 + x1) / 2, (y0 + y1) / 2]
+    if (!points.length) { x0 = y0 = 0; x1 = y1 = tile }
+    // room for a post and its name at either end, a ring can go closer to the edge
+    const [across, down] = rings.length ? [16, 16] : [60, 90]
+    const fits = Math.floor(Math.log2(Math.min((width - across) / (x1 - x0 || 1e-9), (height - down) / (y1 - y0 || 1e-9))))
+    zoom = points.length > 1 || !fixed ? Math.min(16, Math.max(minZoom, fits)) : fixed
+    center = [(x0 + x1) / 2 * 2 ** zoom, (y0 + y1) / 2 * 2 ** zoom]
+    reach = null
+  }
+
+  // only what is around the view goes into the path. years of driving would be millions
+  // of pixels across at street level
+  function trace(points) {
+    const scale = 2 ** zoom, w = reach.x1 - reach.x0, h = reach.y1 - reach.y0
+    let line = '', from = null, down = false
+    points.forEach(([wx, wy], i) => {
+      const x = wx * scale - reach.x0, y = wy * scale - reach.y0
+      // a drive logs four points a second, most of them closer than a pixel apart
+      if (from && i < points.length - 1 && Math.hypot(x - from[0], y - from[1]) < 1.5) return
+      const near = from && Math.max(x, from[0]) > 0 && Math.min(x, from[0]) < w && Math.max(y, from[1]) > 0 && Math.min(y, from[1]) < h
+      if (near) line += `${down ? '' : `M${from[0].toFixed(1)} ${from[1].toFixed(1)}`}L${x.toFixed(1)} ${y.toFixed(1)}`
+      down = near
+      from = [x, y]
+    })
+    return line
   }
 
   function draw() {
@@ -65,30 +86,24 @@ export function tileMap(element, { track = [], posts = [], zoom: fixed }) {
     }
     for (const [id, image] of images) if (!wanted.has(id)) { image.remove(); images.delete(id) }
 
-    if (drawn !== zoom) {
-      // relative to the first point, world coordinates at street level lose their decimals
-      const origin = track.length ? project(...track[0], zoom) : [0, 0]
-      // a long drive logs four points a second, most of them closer than a pixel apart
-      let line = '', last = null
-      track.forEach((p, i) => {
-        const [x, y] = project(...p, zoom)
-        if (last && i < track.length - 1 && Math.hypot(x - last[0], y - last[1]) < 1.5) return
-        line += `${last ? 'L' : 'M'}${(x - origin[0]).toFixed(1)} ${(y - origin[1]).toFixed(1)}`
-        last = [x, y]
+    // drawn a view further out on every side, so a drag only moves it
+    if (!reach || left < reach.x0 || top < reach.y0 || left + width > reach.x1 || top + height > reach.y1) {
+      reach = { x0: left - width, y0: top - height, x1: left + 2 * width, y1: top + 2 * height }
+      path.setAttribute('d', lines.map(trace).join(''))
+      outlines.forEach((points, i) => {
+        const [area, ring] = svg.querySelectorAll(`path:nth-child(${2 * i + 1}), path:nth-child(${2 * i + 2})`)
+        if (!rings[i].dashed) area.setAttribute('d', `M${points.map(([x, y]) => `${(x * count - reach.x0).toFixed(1)} ${(y * count - reach.y0).toFixed(1)}`).join('L')}z`)
+        ring.setAttribute('d', trace(points))
       })
-      path.setAttribute('d', line)
-      svg.dataset.x = origin[0]
-      svg.dataset.y = origin[1]
-      drawn = zoom
     }
-    svg.style.transform = `translate(${svg.dataset.x - left}px, ${svg.dataset.y - top}px)`
-    const put = (node, lat, lon) => {
-      const [x, y] = project(lat, lon, zoom)
-      node.style.transform = `translate(${x - left}px, ${y - top}px)`
+    svg.style.transform = `translate(${reach.x0 - left}px, ${reach.y0 - top}px)`
+    const put = (node, place) => {
+      const [x, y] = world(place)
+      node.style.transform = `translate(${x * count - left}px, ${y * count - top}px)`
     }
-    posts.forEach((p, i) => put(marks[i], p.lat, p.lon))
-    here.hidden = !spot
-    if (spot) put(here, ...spot)
+    posts.forEach((p, i) => put(marks[i], [p.lat, p.lon]))
+    dot.hidden = !spot
+    if (spot) put(dot, spot)
   }
 
   let waiting = false
@@ -105,6 +120,7 @@ export function tileMap(element, { track = [], posts = [], zoom: fixed }) {
     const scale = 2 ** (next - zoom)
     center = [(center[0] + x - width / 2) * scale - x + width / 2, (center[1] + y - height / 2) * scale - y + height / 2]
     zoom = next
+    reach = null
     redraw()
   }
 
@@ -133,7 +149,7 @@ export function tileMap(element, { track = [], posts = [], zoom: fixed }) {
   for (const type of ['pointerup', 'pointercancel']) element.addEventListener(type, e => fingers.delete(e.pointerId))
   let turned = 0
   element.addEventListener('wheel', e => {
-    if (!e.ctrlKey && !e.metaKey) return
+    if (!free && !e.ctrlKey && !e.metaKey) return
     e.preventDefault()
     turned += e.deltaY
     if (Math.abs(turned) < 40) return
@@ -145,14 +161,29 @@ export function tileMap(element, { track = [], posts = [], zoom: fixed }) {
   closer.addEventListener('click', () => zoomTo(zoom + 1))
   wider.addEventListener('click', () => zoomTo(zoom - 1))
 
+  function setPosts(list) {
+    posts = list
+    pins.innerHTML = html`${posts.map(pin)}`
+    marks = [...pins.children]
+  }
+  function setTracks(list) {
+    lines = list.map(points => points.map(world))
+    if (width) frame()
+  }
+  setPosts(posts)
+  setTracks(tracks)
+
   const observer = new ResizeObserver(([entry]) => {
     ({ width, height } = entry.contentRect)
-    if (width && !center) fit()
+    reach = null
+    if (width && !center) frame()
     draw()
   })
   observer.observe(element)
   return {
     spot(place) { spot = place; redraw() },
+    tracks(list) { setTracks(list); redraw() },
+    posts(list) { setPosts(list); redraw() },
     remove() { observer.disconnect() },
   }
 }

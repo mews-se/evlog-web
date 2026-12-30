@@ -31,6 +31,18 @@ PORT = int(os.environ.get("PORT", "8767"))
 
 API_PATHS = re.compile(r"/api/v1/cars(/\d+/(status|updates|drives(/\d+)?|charges(/\d+)?))?")
 API_PARAMS = {"show", "page", "startDate"}
+# an open list kept by its users. it is fetched whole, so nobody is told where the car is
+CHARGERS = "https://supercharge.info/service/supercharge/allSites"
+
+# the rated range of a full battery after every finished charge
+READINGS = """
+        select distinct on (s.charging_process_id) p.end_date, p.position_id,
+               s.rated_battery_range_km * 100.0 / s.usable_battery_level as km
+        from charges s
+        join charging_processes p on p.id = s.charging_process_id
+        where p.car_id = {car} and p.end_date is not null and p.charge_energy_added > 2
+          and s.usable_battery_level > 0
+        order by s.charging_process_id, s.date desc"""
 
 # name: (seconds the answer is kept, sql). the lists scan whole tables, and a
 # reload of the page is no reason to do that again
@@ -41,27 +53,91 @@ QUERIES = {
         select battery_heater::text from positions
         where car_id = {car} and date > now() at time zone 'utc' - interval '10 minutes'
         order by date desc limit 1"""),
-    # the last finished drive is where the car is now
-    "country": (600, """
-        select a.raw->'address'->>'country_code' from drives d
+    # the drives counted by where they ended
+    "countries": (600, """
+        select a.raw->'address'->>'country_code', count(*)::text, round(sum(d.distance)::numeric)::text,
+               extract(epoch from max(d.start_date))::bigint::text
+        from drives d
         join addresses a on a.id = d.end_address_id
-        where d.car_id = {car} and a.raw->'address'->>'country_code' is not null
-        order by d.start_date desc limit 1"""),
-    # the rated range of a full battery after every finished charge: the 98th percentile
-    # stands for new, the twenty latest for now
-    "range": (3600, """
-        with readings as (
-          select distinct on (s.charging_process_id) p.end_date,
-                 s.rated_battery_range_km * 100.0 / s.usable_battery_level as km
-          from charges s
-          join charging_processes p on p.id = s.charging_process_id
-          where p.car_id = {car} and p.end_date is not null and p.charge_energy_added > 2
-            and s.usable_battery_level > 0
-          order by s.charging_process_id, s.date desc
-        )
+        where d.car_id = {car} and a.country is not null and a.raw->'address'->>'country_code' is not null
+        group by 1 order by sum(d.distance) desc"""),
+    # a drive across a border belongs to both sides
+    "borders": (600, """
+        select 'drive', d.id::text, s.raw->'address'->>'country_code', e.raw->'address'->>'country_code'
+        from drives d
+        left join addresses s on s.id = d.start_address_id
+        left join addresses e on e.id = d.end_address_id
+        where d.car_id = {car}
+        union all
+        select 'charge', c.id::text, a.raw->'address'->>'country_code', null
+        from charging_processes c
+        join addresses a on a.id = c.address_id
+        where c.car_id = {car}"""),
+    # the 98th percentile stands for new, the twenty latest for now. a car without the
+    # constant gets the middle of what its charges have put in per kilometre
+    "range": (3600, f"""
+        with readings as ({READINGS})
         select round((percentile_cont(0.98) within group (order by km))::numeric, 1)::text,
-               round((select avg(km) from (select km from readings order by end_date desc limit 20) latest)::numeric, 1)::text
+               round((select avg(km) from (select km from readings order by end_date desc limit 20) latest)::numeric, 1)::text,
+               coalesce(
+                 (select efficiency from cars where id = {{car}} and efficiency > 0),
+                 (select percentile_cont(0.5) within group (order by charge_energy_added / (end_rated_range_km - start_rated_range_km))
+                  from charging_processes
+                  where car_id = {{car}} and end_rated_range_km > start_rated_range_km + 1
+                    and charge_energy_added > 2 and duration_min >= 10))::text
         from readings having count(*) >= 5"""),
+    "capacity": (3600, f"""
+        with readings as ({READINGS})
+        select round(o.odometer)::text, round(r.km::numeric, 1)::text
+        from readings r join positions o on o.id = r.position_id
+        order by o.odometer"""),
+    # a level is held until the next reading, so a night asleep counts for the level the
+    # car slept at. a drive logs every other second and is thinned to once a minute
+    "levels": (3600, """
+        with samples as (
+          select date, battery_level from positions
+          where car_id = {car} and battery_level is not null
+            and (drive_id is null or mod(floor(extract(epoch from date))::bigint, 60) = 0)
+          union all
+          select c.date, c.battery_level from charges c
+          join charging_processes p on p.id = c.charging_process_id
+          where p.car_id = {car} and c.battery_level is not null
+        ),
+        held as (
+          select battery_level, extract(epoch from lead(date) over (order by date) - date) as seconds
+          from samples
+        )
+        select battery_level::text, round(sum(seconds))::text from held
+        where seconds is not null group by battery_level order by battery_level"""),
+    # one reading says little, the middle one of a day says where the tyre sits
+    "tyres": (3600, """
+        select extract(epoch from date_trunc('day', date))::bigint::text,
+               percentile_cont(0.5) within group (order by tpms_pressure_fl)::text,
+               percentile_cont(0.5) within group (order by tpms_pressure_fr)::text,
+               percentile_cont(0.5) within group (order by tpms_pressure_rl)::text,
+               percentile_cont(0.5) within group (order by tpms_pressure_rr)::text
+        from positions
+        where car_id = {car} and tpms_pressure_fl is not null and tpms_pressure_fr is not null
+          and tpms_pressure_rl is not null and tpms_pressure_rr is not null
+        group by 1 order by 1"""),
+    # kilometres of road per kilometre in a straight line, the middle one of all drives
+    "detour": (3600, """
+        select round(percentile_cont(0.5) within group (order by ratio)::numeric, 2)::text from (
+          select d.distance / nullif(6371 * acos(least(1, greatest(-1,
+                   sin(radians(s.latitude)) * sin(radians(e.latitude)) +
+                   cos(radians(s.latitude)) * cos(radians(e.latitude)) * cos(radians(e.longitude - s.longitude))))), 0) as ratio
+          from drives d
+          join positions s on s.id = d.start_position_id
+          join positions e on e.id = d.end_position_id
+          where d.car_id = {car} and d.distance > 5
+        ) t where ratio between 1 and 5"""),
+    # where the car has been, thinner the longer the period is
+    "tracks": (0, """
+        select extract(epoch from date)::bigint, round(latitude::numeric, 5)::float8, round(longitude::numeric, 5)::float8
+        from positions
+        where car_id = {car} and date >= '{start}' and date < '{end}'
+          and mod(floor(extract(epoch from date))::bigint, {every}) = 0
+        order by date"""),
     "heater-drives": (900, """
         select distinct drive_id::text from positions
         where car_id = {car} and battery_heater and drive_id is not null"""),
@@ -99,7 +175,7 @@ QUERIES = {
 
 source_uid = None
 kept = {}
-locks = {name: threading.Lock() for name in QUERIES}
+locks = {name: threading.Lock() for name in [*QUERIES, "superchargers"]}
 
 
 class Refused(Exception):
@@ -109,9 +185,33 @@ class Refused(Exception):
 
 
 def fetch(url, body=None, timeout=60):
-    headers = {"Content-Type": "application/json"} if body else {}
-    with urlopen(Request(url, body, headers), timeout=timeout) as answer:
+    # supercharge.info turns urllib's own name away
+    request = Request(url, body, {"User-Agent": "python"})
+    if body:
+        request.add_header("Content-Type", "application/json")
+    with urlopen(request, timeout=timeout) as answer:
         return answer.read()
+
+
+def remember(name, key, seconds, make):
+    """The last answer while it is fresh, and when there is no new one to be had."""
+    with locks[name]:
+        until, answer = kept.get(key, (0, None))
+        now = time.monotonic()
+        if now < until:
+            return answer
+        try:
+            new = json.dumps(make(), ensure_ascii=False).encode()
+        except (URLError, TimeoutError, ConnectionError):
+            if answer is None:
+                raise
+            return answer
+        if seconds:
+            for old, (until, _) in list(kept.items()):
+                if until < now - 86400:
+                    kept.pop(old, None)
+            kept[key] = (now + seconds, new)
+        return new
 
 
 def datasource():
@@ -124,33 +224,45 @@ def datasource():
     return source_uid
 
 
+def number(params, key):
+    # an id, or a time in milliseconds
+    text = params.get(key, "")
+    if not re.fullmatch("[0-9]{1,13}", text):
+        raise Refused(400, f"No usable {key}")
+    return int(text)
+
+
 def stamp(milliseconds):
     # positions hold naive UTC timestamps
-    return datetime.fromtimestamp(int(milliseconds) / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.fromtimestamp(milliseconds / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def ask(name, params):
     if not GRAFANA:
         raise Refused(404, "No Grafana address")
-    keep, sql = QUERIES[name]
-    try:
-        values = {"car": int(params["car"])}
-        if name == "climate":
-            values.update(start=stamp(params["from"]), end=stamp(params["to"]))
-    except (KeyError, ValueError, OverflowError, OSError):
-        raise Refused(400, "Bad parameters") from None
+    seconds, sql = QUERIES[name]
+    values = {"car": number(params, "car")}
+    if "{start}" in sql:
+        start, end = number(params, "from"), number(params, "to")
+        # ninety days at a point every twenty seconds, and the rest in proportion.
+        # the odd hour is for the days when the clocks change
+        days = (end - start + 36e5) / 864e5
+        values.update(start=stamp(start), end=stamp(end), every=max(1, min(90, int(days / 4.5))))
     sql = sql.format(**values)
-    with locks[name]:
-        until, answer = kept.get(sql, (0, None))
-        if time.monotonic() < until:
-            return answer
+
+    def answer():
         query = {"refId": "A", "datasource": {"uid": datasource()}, "rawSql": sql, "format": "table"}
         result = json.loads(fetch(f"{GRAFANA}/api/ds/query", json.dumps({"queries": [query]}).encode()))
         frames = result["results"]["A"].get("frames") or []
-        answer = json.dumps(frames[0]["data"]["values"] if frames else []).encode()
-        if keep:
-            kept[sql] = (time.monotonic() + keep, answer)
-        return answer
+        return frames[0]["data"]["values"] if frames else []
+
+    return remember(name, sql, seconds, answer)
+
+
+def superchargers():
+    sites = json.loads(fetch(CHARGERS, timeout=30))
+    return [[site["name"], site["gps"]["latitude"], site["gps"]["longitude"]]
+            for site in sites if site.get("status") == "OPEN" and site.get("gps")]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -169,12 +281,16 @@ class Handler(SimpleHTTPRequestHandler):
         params = {key: values[0] for key, values in parse_qs(url.query).items()}
         try:
             if url.path == "/config.json":
-                return self.reply(200, json.dumps({"demo": not API, "teslamate": TESLAMATE}).encode())
+                return self.reply(200, json.dumps({
+                    "demo": not API, "grafana": bool(GRAFANA), "teslamate": TESLAMATE,
+                }).encode())
             if url.path.startswith("/api/"):
                 if not API or not API_PATHS.fullmatch(url.path):
                     raise Refused(404, "Not found")
                 query = urlencode({key: value for key, value in params.items() if key in API_PARAMS})
                 return self.reply(200, fetch(f"{API}{url.path}?{query}"))
+            if url.path == "/superchargers":
+                return self.reply(200, remember("superchargers", "superchargers", 86400, superchargers))
             if url.path.startswith("/extra/"):
                 name = url.path.removeprefix("/extra/")
                 if name not in QUERIES:

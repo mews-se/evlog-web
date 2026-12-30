@@ -1,6 +1,6 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
-import { efficiencyTint, failure } from './parts.js'
+import { efficiencyTint, failure, chevron, group, lines, list, place, waiting, nothing } from './parts.js'
 import { driveBody, chargeBody, chargeSummary } from './rows.js'
 import { bandChart } from './chart.js'
 import * as api from './api.js'
@@ -28,17 +28,6 @@ const periodTitle = (unit, at) => {
 }
 // a span ends at midnight after its last day, which is the day the title names
 const spanTitle = (from, to) => f.dateSpan(from, step('day', to, -1))
-
-const chevron = icon('right', 'third')
-const group = (title, body, { note, reading, wide } = {}) => html`<section class="group ${wide && 'wide'}">
-  ${title && html`<h2>${title}${reading && html`<span class="num" data-reading="${reading}"></span>`}</h2>`}
-  ${body}${note && html`<p class="note">${note}</p>`}</section>`
-const lines = pairs => html`<dl class="card lines">${pairs.filter(Boolean).map(([label, value]) =>
-  html`<div><dt>${label}</dt><dd class="num">${value}</dd></div>`)}</dl>`
-const list = rows => html`<div class="card rows plain">${rows}</div>`
-
-const place = ({ href, title, detail, value, tint }) => html`<${href ? 'a' : 'div'} class="place" ${href && html`href="${href}"`}>
-  <span><b class="cut">${title}</b><small class="cut num">${detail}</small></span><strong class="num ${tint}">${value}</strong>${href && chevron}</${href ? 'a' : 'div'}>`
 
 function split([left, right], labels, tints) {
   const all = left + right
@@ -82,9 +71,6 @@ function readHeat(sheet, grid, format) {
   map.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') reading.textContent = '' })
 }
 
-const waiting = html`<span class="spin" role="status" aria-label="Loading"></span>`
-const nothing = (name, text) => html`<div class="empty">${icon(name)}<b>${text}</b></div>`
-
 export class Statistics {
   unit = 'month'
   // the last seven days until something else is picked
@@ -126,8 +112,10 @@ export class Statistics {
       if (refused && !drives.value?.length && !charges.value?.length) throw refused.reason
       const build = extras => {
         this.log = {
+          waiting: !extras,
           drives: drives.value ?? [], charges: charges.value ?? [],
           heaterDrives: extras?.[0], heaterCharges: extras?.[1], stillPlugged: extras?.[2] ?? new Set(), peaks: extras?.[3],
+          borders: extras?.[4],
         }
         this.log.groups = m.stitch(this.log.charges, this.log.drives, this.log.stillPlugged)
         this.version++
@@ -136,7 +124,7 @@ export class Statistics {
       }
       build(this.extras)
       // these scan the same tables the lists are read from, so they wait their turn
-      this.extras = await Promise.all([api.heaterDrives(), api.heaterCharges(), api.stillPlugged(), api.chargePeaks()])
+      this.extras = await Promise.all([api.heaterDrives(), api.heaterCharges(), api.stillPlugged(), api.chargePeaks(), api.borders()])
       if (run === this.run) build(this.extras)
     } catch (error) {
       if (run !== this.run) return

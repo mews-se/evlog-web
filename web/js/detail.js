@@ -1,7 +1,7 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
 import { tile, linkTile, splitTile, efficiencyTint, failure } from './parts.js'
-import { timeChart } from './chart.js'
+import { lineChart } from './chart.js'
 import { tileMap } from './map.js'
 import * as api from './api.js'
 import * as f from './format.js'
@@ -10,9 +10,7 @@ import * as m from './model.js'
 const hint = matchMedia('(hover: hover)').matches ? 'Point at the chart' : 'Drag the chart'
 const placed = p => p.latitude != null && p.longitude != null
 
-function closest(list, at) {
-  return list.reduce((best, p) => Math.abs(p.date - at) < Math.abs(best.date - at) ? p : best)
-}
+const near = (list, at, key = 'x') => list.reduce((best, p) => Math.abs(p[key] - at) < Math.abs(best[key] - at) ? p : best)
 
 function drivePage(drive) {
   const points = drive.drive_details ?? []
@@ -46,14 +44,14 @@ function drivePage(drive) {
     const live = []
     const place = p => ({ lat: p.latitude, lon: p.longitude })
     const map = track.length > 1 && tileMap(sheet.querySelector('.map'), {
-      track: track.map(p => [p.latitude, p.longitude]),
+      tracks: [track.map(p => [p.latitude, p.longitude])],
       posts: [{ ...place(track[0]), tint: 'green', icon: icon('flag'), label: 'Start' },
         { ...place(track.at(-1)), tint: 'red', icon: icon('checkers'), label: 'Finish' }],
     })
     const charts = []
     const read = at => {
       charts.forEach(c => c.mark(at))
-      const p = at != null && readable.length ? closest(readable, at) : null
+      const p = at != null && readable.length ? near(readable, at, 'date') : null
       if (map) map.spot(p && [p.latitude, p.longitude])
       const speed = sheet.querySelector('#speed'), height = sheet.querySelector('#height')
       if (speed) {
@@ -63,17 +61,17 @@ function drivePage(drive) {
       }
       if (height) {
         height.className = `num ${at == null ? 'second' : 'brown'}`
-        height.textContent = at == null ? climbed : f.altitude(heights.reduce((a, b) => Math.abs(b.x - at) < Math.abs(a.x - at) ? b : a).y)
+        height.textContent = at == null ? climbed : f.altitude(near(heights, at).y)
       }
     }
     const [first, second] = sheet.querySelectorAll('.plot')
     if (speeds.length > 2) {
-      charts.push(timeChart(first, { lines: [{ points: speeds, tint: 'blue', area: true }], height: 160, label: 'Speed over time', onRead: read }))
+      charts.push(lineChart(first, { lines: [{ points: speeds, tint: 'blue', area: true }], height: 160, label: 'Speed over time', onRead: read }))
     }
     if (heights.length > 2) {
       // the axis follows the terrain, not the sea
       const ys = heights.map(p => p.y), low = Math.min(...ys), high = Math.max(...ys), pad = Math.max(5, (high - low) * 0.15)
-      charts.push(timeChart(second ?? first, {
+      charts.push(lineChart(second ?? first, {
         lines: [{ points: heights, tint: 'brown', area: true }], height: 120, range: [low - pad, high + pad], label: 'Elevation over time', onRead: read,
       }))
     }
@@ -83,12 +81,16 @@ function drivePage(drive) {
   return { title: f.day(drive.start_date), markup, start }
 }
 
+function costTile(group) {
+  const page = group.parts.length === 1 && api.costPage(group.ids[0])
+  return page ? linkTile(page, 'banknote', 'blue', 'Cost', f.cost(group.cost)) : tile('banknote', 'blue', 'Cost', f.cost(group.cost))
+}
+
 function chargePage(group, climate) {
   const tint = group.isDC ? 'red' : 'green'
   const located = group.parts.find(placed)
   const parts = m.chargeSamples(group), samples = parts.flat()
   const facts = m.paceFacts(group)
-  const costPage = group.parts.length === 1 && api.costPage(group.ids[0])
   const curveHint = `${hint} to read the charge`
 
   const markup = html`
@@ -102,7 +104,7 @@ function chargePage(group, climate) {
       ${tile('battery', 'green', 'Battery', f.battery(group.battery) ?? '–')}
       ${tile('clock', 'gray', 'Charge time', f.duration(group.minutes))}
       ${group.parts.length > 1 && tile('plug', 'gray', 'Plugged in', f.duration(group.pluggedMinutes))}
-      ${costPage ? linkTile(costPage, 'banknote', 'blue', 'Cost', f.cost(group.cost)) : tile('banknote', 'blue', 'Cost', f.cost(group.cost))}
+      ${costTile(group)}
       ${tile('thermometer', 'teal', 'Outside temp', f.temp(group.outsideTemp))}
       ${group.heaterMinutes != null && tile('heat', 'red', 'Battery heater', f.duration(group.heaterMinutes))}
       ${climate > 0 && tile('fan', 'cyan', 'Climate', `~${f.duration(climate)}`)}
@@ -124,19 +126,18 @@ function chargePage(group, climate) {
       // one line per part, so the curve breaks where a joined stretch stood still
       const line = key => parts.map(p => p.filter(s => s[key] != null).map(s => ({ x: s.x, y: s[key] }))).filter(p => p.length)
       const reading = sheet.querySelector('#reading')
-      const chart = timeChart(sheet.querySelector('.plot'), {
+      const read = at => {
+        const s = at == null ? null : near(samples, at)
+        curve.mark(s?.x)
+        reading.className = `num ${s ? 'second' : 'third'}`
+        reading.innerHTML = s ? html`${f.time(s.x)}${s.power != null && html` · <span class="${tint}">${Math.trunc(s.power)} kW</span>`}${
+          s.level != null && html` · <span class="blue">${s.level} %</span>`}${s.energy != null && html` · ${f.kwh(s.energy)}`}` : curveHint
+      }
+      const curve = lineChart(sheet.querySelector('.plot'), {
         lines: [...line('power').map(points => ({ points, tint })), ...line('level').map(points => ({ points, tint: 'blue', dashed: true }))],
-        height: 180, label: 'Charging power and battery level over time',
-        onRead(at) {
-          chart.mark(at)
-          const s = samples.find(sample => sample.x === at)
-          reading.className = `num ${s ? 'second' : 'third'}`
-          if (!s) return void (reading.textContent = curveHint)
-          reading.innerHTML = html`${f.time(s.x)}${s.power != null && html` · <span class="${tint}">${Math.trunc(s.power)} kW</span>`}${
-            s.level != null && html` · <span class="blue">${s.level} %</span>`}${s.energy != null && html` · ${f.kwh(s.energy)}`}`
-        },
+        height: 180, label: 'Charging power and battery level over time', onRead: read,
       })
-      live.push(chart)
+      live.push(curve)
     }
     return live
   }
@@ -177,9 +178,10 @@ export async function show(pane, page) {
   }
   if (last.path) places.set(last.path, pane.scrollTop)
   const current = () => shown.path === page.path && shown.version === page.version
-  const put = (title, markup) => {
+  const put = (title, markup, full) => {
     live.forEach(part => part.remove())
     live = []
+    pane.toggleAttribute('data-full', full === true)
     pane.innerHTML = frame(title, markup, shown)
   }
   // a quick answer goes straight in, a slow one must not leave the last entry standing
@@ -192,7 +194,7 @@ export async function show(pane, page) {
   }
   clearTimeout(slow)
   if (!current()) return
-  put(content.title, content.markup)
+  put(content.title, content.markup, content.full)
   // back out of an entry the list is where it was left
   const kept = last.path === page.path || last.path?.startsWith(`${page.path}/`)
   pane.scrollTop = kept ? places.get(page.path) ?? 0 : 0

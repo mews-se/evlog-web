@@ -10,6 +10,7 @@ TESLAMATE_URL      http://host:4000, optional, for the link to a charge's cost
 BIND, PORT         127.0.0.1 and 8767
 """
 
+import gzip
 import json
 import os
 import re
@@ -183,7 +184,13 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def reply(self, status, body):
+        # a long drive is several megabytes, and a fortieth of that packed
+        packed = len(body) > 1400 and "gzip" in self.headers.get("Accept-Encoding", "")
+        if packed:
+            body = gzip.compress(body, 5)
         self.send_response(status)
+        if packed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

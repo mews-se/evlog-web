@@ -38,7 +38,7 @@ export function energy(value) {
 }
 
 const money = [0, 2].map(decimals => new Intl.NumberFormat(locale, {
-  style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: decimals, maximumFractionDigits: decimals, roundingMode: 'halfEven',
 }))
 export const cost = (value, decimals = 0) => value == null ? dash : money[decimals ? 1 : 0].format(value)
 

@@ -22,6 +22,11 @@ export const kwh = unit(' kWh', 1)
 const rounded = suffix => value => value == null ? dash : number(Math.sign(value) * Math.round(Math.abs(value))) + suffix
 export const temp = rounded('°')
 export const speed = rounded(' km/h')
+const degrees = rounded('')
+// "21°" when the modules agree, "18–21°" when they do not. below zero the dash needs air
+// around it to not read as another minus
+export const tempSpan = (low, high) => temp(low) === temp(high) ? temp(high)
+  : `${degrees(low)}${degrees(low).startsWith('−') ? ' – ' : '–'}${temp(high)}`
 export const consumption = unit(' Wh/km', 0)
 
 // no thousands space, like the app

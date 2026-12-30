@@ -1,4 +1,5 @@
 import * as example from './example.js'
+import { matchCosts } from './model.js'
 
 const config = await fetch('config.json').then(r => r.json()).catch(() => ({}))
 
@@ -133,6 +134,36 @@ export const climateMinutes = extra('climate',
 
 // [name, latitude, longitude] of every open Supercharger in the world
 export const superchargers = async () => JSON.parse(await load('superchargers'))
+
+// Tessie knows some of what TeslaMate does not. the server has the key to it, and
+// everything here is extra
+export const withTessie = !demo && config.tessie === true
+const tessie = async (name, params = {}) => {
+  if (!withTessie) return null
+  try {
+    return JSON.parse(await load(`tessie/${name}?${new URLSearchParams({ car: await car(), ...params })}`))
+  } catch {
+    return null
+  }
+}
+export const configuration = () => tessie('car')
+export async function batteryTemps(from, to) {
+  if (demo) return example.temps(from ?? Date.now() - 18e5, to ?? Date.now())
+  return await tessie('temps', from == null ? {} : { from: from - 9e5, to }) ?? []
+}
+
+// the costs of the charges TeslaMate has none for. a list is matched as a whole, and a
+// charge on its own keeps what the list gave it
+export const knownCosts = new Map()
+export async function tessieCosts(charges, alone) {
+  const without = charges.filter(c => !(c.cost > 0))
+  if (without.length && !(alone && without.every(c => knownCosts.has(c.charge_id)))) {
+    const receipts = await tessie('charges', { from: Math.min(...charges.map(c => c.start_date)) - 36e5 })
+    const found = receipts && matchCosts(charges, receipts)
+    if (found) for (const c of without) knownCosts.set(c.charge_id, found.get(c.charge_id))
+  }
+  return knownCosts
+}
 
 // where a charge's cost is typed in; TeslaMate keeps it per charge
 export const costPage = id => !demo && /^https?:\/\//.test(config.teslamate) ? `${config.teslamate}/charge-cost/${id}` : null

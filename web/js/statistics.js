@@ -113,7 +113,7 @@ export class Statistics {
       const build = extras => {
         this.log = {
           waiting: !extras,
-          drives: drives.value ?? [], charges: charges.value ?? [],
+          drives: drives.value ?? [], charges: m.priced(charges.value ?? [], api.knownCosts),
           heaterDrives: extras?.[0], heaterCharges: extras?.[1], stillPlugged: extras?.[2] ?? new Set(), peaks: extras?.[3],
           borders: extras?.[4],
         }
@@ -125,7 +125,11 @@ export class Statistics {
       build(this.extras)
       // these scan the same tables the lists are read from, so they wait their turn
       this.extras = await Promise.all([api.heaterDrives(), api.heaterCharges(), api.stillPlugged(), api.chargePeaks(), api.borders()])
-      if (run === this.run) build(this.extras)
+      if (run !== this.run) return
+      build(this.extras)
+      // and nothing waits for Tessie
+      await api.tessieCosts(charges.value ?? [])
+      if (run === this.run && api.knownCosts.size) build(this.extras)
     } catch (error) {
       if (run !== this.run) return
       // what is already up is better than nothing, the next round tries again

@@ -184,6 +184,7 @@ export async function software() {
   }
 }
 
+const yesNo = value => value == null ? null : value ? 'Yes' : 'No'
 // "DeepBlue" reads as "Deep Blue" and "Pinwheel18CapKit" as "Pinwheel 18 Cap Kit",
 // while a run of capitals like MOSFET is left alone
 const pretty = raw => raw?.replace(/(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])/g, ' ') || null
@@ -204,14 +205,36 @@ export async function spec() {
     ['Logged since', since == null ? null : f.date(since)], ['Drives', count(stats.total_drives)],
     ['Charges', count(stats.total_charges)], ['Software updates', count(stats.total_updates)],
   ]
-  const known = html`${section('Exterior', [
+  const known = note => html`${section('Exterior', [
     ['Color', pretty(exterior.exterior_color)], ['Wheels', pretty(exterior.wheel_type)], ['Spoiler', pretty(exterior.spoiler_type)],
-  ])}${section('Lifetime', lifetime)}`
+  ])}${section('Lifetime', lifetime, note)}`
+  // the digit in an interior called Black2 is Tesla's generation of it, not a shade
+  const all = c => html`
+    ${section('Drivetrain', [['Front motor', pretty(c.front_drive_unit)], ['Rear motor', pretty(c.rear_drive_unit)],
+      ['Performance package', pretty(c.performance_package)], ['Ludicrous mode', yesNo(c.has_ludicrous_mode)], ['Air suspension', yesNo(c.has_air_suspension)]])}
+    ${section('Exterior', [['Color', pretty(c.exterior_color)], ['Trim', pretty(c.exterior_trim)], ['Roof', pretty(c.roof_color)],
+      ['Wheels', pretty(c.wheel_type)], ['Spoiler', pretty(c.spoiler_type)], ['Headlamps', pretty(c.headlamp_type)]])}
+    ${section('Interior', [['Trim', pretty(c.interior_trim_type?.replace(/\d+/g, ''))],
+      ['Rear seat heaters', yesNo(c.rear_seat_heaters == null ? null : c.rear_seat_heaters > 0)], ['Seat cooling', yesNo(c.has_seat_cooling)],
+      ['Third row seats', c.third_row_seats === 'None' ? null : pretty(c.third_row_seats)]])}
+    ${section('Charging', [['Charge port', c.charge_port_type?.toUpperCase()], ['Motorized charge port', yesNo(c.motorized_charge_port)]])}
+    ${section('Assistance', [['Driver assist', pretty(c.driver_assist)], ['Efficiency package', pretty(c.efficiency_package)]], 'From the car, via Tessie.')}
+    ${section('Lifetime', [...lifetime, ['Energy used', c.lifetime_energy_used == null ? null : `${f.number(c.lifetime_energy_used)} kWh`]])}`
+
   return {
     title: status?.display_name ?? car?.name ?? 'Car',
     markup: html`<div class="pairs" id="spec">${section(null, [
       ['Model', model && ['Model', model, marketingName].filter(Boolean).join(' ')], ['Trim', detail('trim_badging')?.toUpperCase()],
       ['VIN', detail('vin')], ['Efficiency', efficiency == null ? null : f.consumption(efficiency * 1000)],
-    ])}${known}</div>`,
+    ])}${api.withTessie ? html`<div class="bare" id="more">${waiting}</div>`
+      : known(!api.demo && 'With a Tessie key on the server, the car itself fills in the rest.')}</div>`,
+    start(sheet) {
+      if (!api.withTessie) return []
+      api.configuration().then(c => {
+        const more = sheet.querySelector('#more')
+        if (more) more.outerHTML = c ? all(c) : known("Tessie didn't answer, so this is what TeslaMate knows.")
+      })
+      return []
+    },
   }
 }

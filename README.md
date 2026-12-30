@@ -51,10 +51,12 @@ server that has the real thing.
 | `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
 | `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: battery health, tyre pressures, countries, tracks, battery heater, peak charging power. Optional |
 | `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
+| `TESSIE_TOKEN` | A key to [Tessie](https://tessie.com)'s API, for what TeslaMate does not know: the cost of charges that have none, the battery's temperature and the car's own configuration. Optional |
 | `BIND`, `PORT` | `127.0.0.1` and `8767`. The image listens on every address |
 
 `serve.py` only reads. It passes on a handful of teslamateapi's paths and answers the rest from
-queries written in the file; the browser cannot send a query of its own.
+queries written in the file; the browser cannot send a query of its own. A Tessie key stays on the
+server and is never sent to the browser. `chmod 600` the file it is in.
 
 There is no login. Anyone who reaches the page sees where the car has been, so keep it on your own
 network or behind a VPN. The map tiles come from OpenStreetMap, which can tell roughly which areas

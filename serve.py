@@ -2,11 +2,13 @@
 """Serves the page and reads TeslaMate for it.
 
 Only reads: teslamateapi through GET on a handful of paths, Grafana through the
-queries below. The browser names a query, it never sends one.
+queries below, Tessie through GET on three. The browser names a query, it never
+sends one, and the Tessie key stays here.
 
 TESLAMATEAPI_URL   http://host:8080, the example data is shown without it
 GRAFANA_URL        http://host:3000, optional
 TESLAMATE_URL      http://host:4000, optional, for the link to a charge's cost
+TESSIE_TOKEN       a key to Tessie's API, optional
 BIND, PORT         127.0.0.1 and 8767
 """
 
@@ -20,12 +22,14 @@ from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 API = os.environ.get("TESLAMATEAPI_URL", "").rstrip("/")
 GRAFANA = os.environ.get("GRAFANA_URL", "").rstrip("/")
 TESLAMATE = os.environ.get("TESLAMATE_URL", "").rstrip("/")
+TESSIE = "https://api.tessie.com"
+TESSIE_TOKEN = os.environ.get("TESSIE_TOKEN", "").strip()
 BIND = os.environ.get("BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8767"))
 
@@ -173,9 +177,18 @@ QUERIES = {
         ) t where was_on and gap < 600"""),
 }
 
+# what the car says about itself, out of everything Tessie knows about it
+CONFIG = [
+    "front_drive_unit", "rear_drive_unit", "performance_package", "has_ludicrous_mode", "has_air_suspension",
+    "exterior_color", "exterior_trim", "roof_color", "wheel_type", "spoiler_type", "headlamp_type",
+    "interior_trim_type", "rear_seat_heaters", "has_seat_cooling", "third_row_seats",
+    "charge_port_type", "motorized_charge_port", "driver_assist", "efficiency_package",
+]
+
 source_uid = None
+vins = {}
 kept = {}
-locks = {name: threading.Lock() for name in [*QUERIES, "superchargers"]}
+locks = {name: threading.Lock() for name in [*QUERIES, "superchargers", "charges", "temps", "car"]}
 
 
 class Refused(Exception):
@@ -184,11 +197,14 @@ class Refused(Exception):
         self.status = status
 
 
-def fetch(url, body=None, timeout=60):
+def fetch(url, body=None, timeout=60, token=None):
     # supercharge.info turns urllib's own name away
     request = Request(url, body, {"User-Agent": "python"})
     if body:
         request.add_header("Content-Type", "application/json")
+    if token:
+        # stays behind if the answer points somewhere else
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urlopen(request, timeout=timeout) as answer:
         return answer.read()
 
@@ -265,6 +281,58 @@ def superchargers():
             for site in sites if site.get("status") == "OPEN" and site.get("gps")]
 
 
+def vin(car):
+    if car not in vins:
+        cars = json.loads(fetch(f"{API}/api/v1/cars"))["data"]["cars"]
+        vins.update({c["car_id"]: (c.get("car_details") or {}).get("vin") for c in cars})
+    return vins.get(car)
+
+
+def ask_tessie(name, params):
+    if not API or not TESSIE_TOKEN:
+        raise Refused(404, "No Tessie key")
+    car = number(params, "car")
+    since, until = (number(params, key) // 1000 if key in params else None for key in ("from", "to"))
+
+    def results(path):
+        return json.loads(fetch(f"{TESSIE}{path}", timeout=30, token=TESSIE_TOKEN)).get("results") or []
+
+    def here():
+        number = vin(car)
+        if not number:
+            raise Refused(404, "TeslaMate has no VIN for the car")
+        return quote(number, safe="")
+
+    def charges():
+        rows = [(c.get("started_at"), c.get("cost")) for c in results(f"/{here()}/charges?from={since or 0}")]
+        # seconds, or milliseconds
+        return [[at if at > 1e12 else at * 1000, cost] for at, cost in rows if at and (cost or 0) > 0]
+
+    # Tesla sends the temperature of the battery to Tessie and not to TeslaMate. there is a
+    # row every half minute, plenty for a fast charge and more than a night needs
+    def temps():
+        end = until or int(time.time())
+        start = since or end - 2700
+        step = max(30, (end - start) // 300)
+        rows = results(f"/{here()}/states?from={start}&to={end}&interval={step}&condense=false")
+        found = [(r.get("timestamp"), r.get("module_temp_min"), r.get("module_temp_max")) for r in rows]
+        return [[at * 1000, min(low, high), max(low, high)] for at, low, high in found if None not in (at, low, high)]
+
+    def vehicle():
+        # retired cars stay in the account
+        cars = results("/vehicles?only_active=true")
+        found = next((c for c in cars if c.get("vin") == vin(car)), cars[0] if len(cars) == 1 else None)
+        state = (found or {}).get("last_state") or {}
+        config = state.get("vehicle_config")
+        if not config:
+            raise Refused(404, "Tessie does not know the car")
+        return {**{key: config.get(key) for key in CONFIG},
+                "lifetime_energy_used": (state.get("charge_state") or {}).get("lifetime_energy_used")}
+
+    make, seconds = {"charges": (charges, 900), "temps": (temps, 0 if since else 120), "car": (vehicle, 900)}[name]
+    return remember(name, (name, car, since, until), seconds, make)
+
+
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # a phone that goes to sleep leaves its connection open
@@ -282,7 +350,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if url.path == "/config.json":
                 return self.reply(200, json.dumps({
-                    "demo": not API, "grafana": bool(GRAFANA), "teslamate": TESLAMATE,
+                    "demo": not API, "grafana": bool(GRAFANA), "tessie": bool(TESSIE_TOKEN), "teslamate": TESLAMATE,
                 }).encode())
             if url.path.startswith("/api/"):
                 if not API or not API_PATHS.fullmatch(url.path):
@@ -296,6 +364,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if name not in QUERIES:
                     raise Refused(404, "Not found")
                 return self.reply(200, ask(name, params))
+            if url.path in ("/tessie/charges", "/tessie/temps", "/tessie/car"):
+                return self.reply(200, ask_tessie(url.path.removeprefix("/tessie/"), params))
         except Refused as refusal:
             return self.reply(refusal.status, json.dumps({"error": str(refusal)}).encode())
         except HTTPError as error:

@@ -82,8 +82,9 @@ function drivePage(drive) {
 }
 
 function costTile(group) {
+  const title = group.byTessie ? 'Cost (Tessie)' : 'Cost'
   const page = group.parts.length === 1 && api.costPage(group.ids[0])
-  return page ? linkTile(page, 'banknote', 'blue', 'Cost', f.cost(group.cost)) : tile('banknote', 'blue', 'Cost', f.cost(group.cost))
+  return page ? linkTile(page, 'banknote', 'blue', title, f.cost(group.cost)) : tile('banknote', 'blue', title, f.cost(group.cost))
 }
 
 function chargePage(group, climate) {
@@ -104,7 +105,7 @@ function chargePage(group, climate) {
       ${tile('battery', 'green', 'Battery', f.battery(group.battery) ?? '–')}
       ${tile('clock', 'gray', 'Charge time', f.duration(group.minutes))}
       ${group.parts.length > 1 && tile('plug', 'gray', 'Plugged in', f.duration(group.pluggedMinutes))}
-      ${costTile(group)}
+      <div class="bare" id="cost">${costTile(group)}</div>
       ${tile('thermometer', 'teal', 'Outside temp', f.temp(group.outsideTemp))}
       ${group.heaterMinutes != null && tile('heat', 'red', 'Battery heater', f.duration(group.heaterMinutes))}
       ${climate > 0 && tile('fan', 'cyan', 'Climate', `~${f.duration(climate)}`)}
@@ -113,7 +114,8 @@ function chargePage(group, climate) {
       html`<div>${icon(fact.icon, fact.tint)}<p>${fact.text}${fact.detail && html`<small class="num">${fact.detail}</small>`}</p></div>`)}</div>`}
     ${samples.length > 2 && html`<div class="card chart"><p><b>Charge curve</b><span id="reading" class="num third">${curveHint}</span></p>
       <div class="plot"></div>
-      <p class="legend"><span class="${tint}"><i></i>Power (kW)</span><span class="blue"><i class="dashed"></i>Battery (%)</span></p></div>`}`
+      <p class="legend"><span class="${tint}"><i></i>Power (kW)</span><span class="blue"><i class="dashed"></i>Battery (%)</span></p></div>`}
+    <div class="bare" id="warmth"></div>`
 
   function start(sheet) {
     const live = []
@@ -126,9 +128,12 @@ function chargePage(group, climate) {
       // one line per part, so the curve breaks where a joined stretch stood still
       const line = key => parts.map(p => p.filter(s => s[key] != null).map(s => ({ x: s.x, y: s[key] }))).filter(p => p.length)
       const reading = sheet.querySelector('#reading')
+      let warmth = null
+      // both charts are read at the same moment, whichever is pointed at
       const read = at => {
         const s = at == null ? null : near(samples, at)
         curve.mark(s?.x)
+        warmth?.mark(s?.x)
         reading.className = `num ${s ? 'second' : 'third'}`
         reading.innerHTML = s ? html`${f.time(s.x)}${s.power != null && html` · <span class="${tint}">${Math.trunc(s.power)} kW</span>`}${
           s.level != null && html` · <span class="blue">${s.level} %</span>`}${s.energy != null && html` · ${f.kwh(s.energy)}`}` : curveHint
@@ -138,16 +143,52 @@ function chargePage(group, climate) {
         height: 180, label: 'Charging power and battery level over time', onRead: read,
       })
       live.push(curve)
+      const span = [samples[0].x, samples.at(-1).x]
+      if (span[0] < span[1]) api.batteryTemps(...span).then(rows => {
+        if (!sheet.isConnected) return
+        warmth = tempChart(sheet.querySelector('#warmth'), m.packTemps(rows, ...span), span, read)
+        if (warmth) live.push(warmth)
+      })
     }
+    // Tessie comes when it comes, and the page does not wait for it
+    if (group.parts.some(c => !(c.cost > 0))) api.tessieCosts(group.parts, true).then(costs => {
+      const paid = m.chargeGroup(m.priced(group.parts, costs))
+      if (paid.cost !== group.cost && sheet.isConnected) sheet.querySelector('#cost').innerHTML = costTile(paid)
+    })
     return live
   }
   return { title: group.address ?? 'Charge', markup, start }
 }
 
+// the battery's temperature under the charge curve, read at the same moment. a chart of
+// its own, degrees have no business on an axis that counts kilowatts and percent
+function tempChart(element, parts, span, onRead) {
+  const list = parts.flat()
+  if (list.length < 3) return null
+  const text = p => f.tempSpan(p.low, p.y), ends = `${text(list[0])} → ${text(list.at(-1))}`
+  element.innerHTML = html`<div class="card chart"><p><b>Battery temperature</b><span class="num second">${ends}</span></p>
+    <div class="plot"></div><p class="note">From the coldest to the warmest module, via Tessie.</p></div>`
+  const reading = element.querySelector('.num')
+  // room above and below, or half a degree of drift overnight fills the whole height
+  const low = Math.min(...list.map(p => p.low)) - 3, high = Math.max(...list.map(p => p.y)) + 3
+  const chart = lineChart(element.querySelector('.plot'), {
+    lines: parts.map(points => ({ points, tint: 'orange' })), span, range: [low, high], height: 110,
+    format: x => `${f.number(x)}°`, label: 'Battery temperature over time', onRead,
+  })
+  return {
+    ...chart,
+    mark(at) {
+      chart.mark(at)
+      const p = at == null ? null : near(list, at)
+      reading.innerHTML = p ? html`${f.time(p.x)} · <span class="orange">${text(p)}</span>` : ends
+    },
+  }
+}
+
 export async function entryPage(kind, ids) {
   if (kind === 'drive') return drivePage(await api.drive(ids))
-  const parts = await Promise.all(ids.split(',').map(api.charge))
-  const group = m.chargeGroup(parts.sort((a, b) => a.start_date - b.start_date))
+  const parts = (await Promise.all(ids.split(',').map(api.charge))).sort((a, b) => a.start_date - b.start_date)
+  const group = m.chargeGroup(m.priced(parts, api.knownCosts))
   return chargePage(group, group.end != null && await api.climateMinutes(group.start, group.end))
 }
 

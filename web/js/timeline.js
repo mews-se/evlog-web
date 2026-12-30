@@ -63,7 +63,7 @@ export class Timeline {
       this.efficiency = efficiency
       const build = (heaterDrives, heaterCharges, coldCharges, stillPlugged) => {
         this.drives = drives.map(d => ({ ...m.driveEntry(d), heated: heaterDrives?.has(d.drive_id) }))
-        this.groups = m.stitch(charges, drives, stillPlugged ?? new Set())
+        this.groups = m.stitch(m.priced(charges, api.knownCosts), drives, stillPlugged ?? new Set())
         this.charges = this.groups.map(g => ({ ...m.chargeEntry(g, coldCharges), heated: g.ids.some(id => heaterCharges?.has(id)) }))
         this.render()
       }
@@ -72,7 +72,11 @@ export class Timeline {
       if (this.extras) build(...this.extras)
       else build()
       this.extras = await Promise.all([api.heaterDrives(), api.heaterCharges(), api.coldCharges(), api.stillPlugged()])
-      if (run === this.run) build(...this.extras)
+      if (run !== this.run) return
+      build(...this.extras)
+      // and nothing waits for Tessie
+      await api.tessieCosts(charges)
+      if (run === this.run && api.knownCosts.size) build(...this.extras)
     } catch (error) {
       if (run !== this.run) return
       this.loaded = 0

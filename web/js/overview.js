@@ -3,6 +3,7 @@ import { icon } from './icons.js'
 import { tile, linkTile, failure } from './parts.js'
 import * as api from './api.js'
 import * as f from './format.js'
+import { packTemps } from './model.js'
 import { degradation } from './wear.js'
 
 const states = {
@@ -86,7 +87,7 @@ function ring(level, range) {
     <p><b>${level == null ? '–' : level + '%'}</b>${range != null && f.distance(range, 0)}</p></div>`
 }
 
-function batteryCard(status, { marketingName, heater }) {
+function batteryCard(status, { marketingName, heater, warmth }) {
   const battery = status.battery_details ?? {}
   const level = battery.usable_battery_level ?? battery.battery_level
   const range = battery.rated_battery_range
@@ -95,6 +96,7 @@ function batteryCard(status, { marketingName, heater }) {
   return html`<a class="card battery" href="#/range">
     ${ring(level, range)}
     ${range != null && level > 0 && html`<p class="small second">≈ ${f.distance(range / level * 100, 0)} at 100 %</p>`}
+    ${warmth && html`<p class="small second">Battery at ${f.tempSpan(warmth.low, warmth.y)}</p>`}
     <div class="cable">${cable(status.charging_details, level)}<span class="glyphs">${glyphs(status, heater)}</span></div>
     <p class="more"><span class="blue">${icon('map')}Estimated range</span>${icon('right', 'third')}</p>
     <p class="model"><span>${model && ['Model', model, variant].filter(Boolean).join(' ')}</span><span>${status.odometer != null && f.distance(status.odometer, 0)}</span></p>
@@ -150,5 +152,9 @@ export async function showOverview(pane) {
   const answers = await Promise.all([api.heaterNow(), ...wanted.map(key => api[key]().catch(() => null))])
   extras.heater = answers.shift()
   wanted.forEach((key, i) => { extras[key] = answers[i] })
+  draw(pane, reachable)
+  // a battery cools while the car sleeps, so half an hour is as old as it gets
+  const now = Date.now()
+  extras.warmth = packTemps(await api.batteryTemps(), now - 18e5, now).flat().at(-1)
   draw(pane, reachable)
 }

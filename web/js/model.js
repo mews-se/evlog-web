@@ -83,8 +83,25 @@ export function chargeGroup(parts) {
     heaterMinutes: total(parts.map(partHeaterMinutes)),
     // teslamateapi writes a missing cost as 0, so 0 means not recorded rather than free
     cost: total(parts.map(c => c.cost > 0 ? c.cost : null)),
+    byTessie: parts.some(c => c.byTessie),
   }
 }
+
+// what TeslaMate has no cost for, by when it started: receipts are [time, cost]. each goes
+// to one charge only, since an interrupted session can be two of them in TeslaMate
+export function matchCosts(charges, receipts) {
+  const pool = [...receipts], costs = new Map()
+  for (const c of charges) {
+    if (c.cost > 0 || !pool.length) continue
+    const off = pool.map(([at]) => Math.abs(at - c.start_date))
+    const nearest = off.indexOf(Math.min(...off))
+    if (off[nearest] < 10 * minute) costs.set(c.charge_id, pool.splice(nearest, 1)[0][1])
+  }
+  return costs
+}
+
+export const priced = (charges, costs) => charges.map(c =>
+  !(c.cost > 0) && costs?.get(c.charge_id) ? { ...c, cost: costs.get(c.charge_id), byTessie: true } : c)
 
 // same place, no drive in between and a level that held still. an unplugged car
 // drifts and a plugged one does not; a charge that began with the cable already in
@@ -250,6 +267,30 @@ export function chargeSamples(group) {
     for (const s of samples) if (s.energy != null) carried = s.energy += offset
     return samples
   })
+}
+
+// the coldest and the warmest module of the battery, rows of [time, low, high]. the band
+// breaks where nothing was heard from the car, and a long stretch is read at wider steps,
+// so what counts as silence grows with it. a car that wakes up opens with the temperature
+// it fell asleep at, repeated until it sends a new one, and those are left out
+export function packTemps(rows, from, to) {
+  const silence = Math.max(15 * minute, (to - from) / 50)
+  const parts = []
+  let last = null, woke = null, part = []
+  for (const [x, low, high] of [...rows].sort((a, b) => a[0] - b[0])) {
+    if (last != null && x <= last) continue
+    if (last == null || x - last > silence) {
+      woke = { x, low, high }
+      parts.push(part = [])
+    }
+    last = x
+    if (woke) {
+      if (low === woke.low && high === woke.high && x - woke.x < 5 * minute) continue
+      woke = null
+    }
+    if (x >= from && x <= to) part.push({ x, y: high, low })
+  }
+  return parts.filter(p => p.length)
 }
 
 // what the log shows about the pace of a charge: on AC the current on offer against

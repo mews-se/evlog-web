@@ -1,0 +1,14 @@
+services:
+  evlog-web:
+    build: .
+    image: evlog-web
+    container_name: evlog-web
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8767:8767"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

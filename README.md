@@ -16,15 +16,26 @@ Python 3.9 or later, nothing to install:
 TESLAMATEAPI_URL=http://teslamate.lan:8080 GRAFANA_URL=http://teslamate.lan:3000 python3 serve.py
 ```
 
-Then open http://localhost:8767. Without any addresses it shows the app's example data, and so does
-`?demo` in the address on a server that has the real thing.
+Then open http://localhost:8767. Or with Docker, beside TeslaMate or on any machine that reaches it:
+
+```
+git clone https://github.com/mews-se/evlog-web.git && cd evlog-web
+cp .env.example .env    # and put your own addresses in it
+docker compose up -d --build
+```
+
+Inside a container `localhost` is the container itself, so write the host's address in `.env`. To
+update, `git pull` and run the last line again.
+
+Without any addresses it shows the app's example data, and so does `?demo` in the address on a
+server that has the real thing.
 
 | Variable | |
 |---|---|
 | `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
 | `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: degradation, country, battery heater. Optional |
 | `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
-| `BIND`, `PORT` | `127.0.0.1` and `8767` |
+| `BIND`, `PORT` | `127.0.0.1` and `8767`. The image listens on every address |
 
 `serve.py` only reads. It passes on a handful of teslamateapi's paths and answers the rest from
 queries written in the file; the browser cannot send a query of its own.

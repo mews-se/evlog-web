@@ -18,8 +18,10 @@ const dash = '–'
 const unit = (suffix, decimals) => value => value == null ? dash : number(value, decimals) + suffix
 
 export const kwh = unit(' kWh', 1)
-export const temp = unit('°', 0)
-export const speed = unit(' km/h', 0)
+// these two are rounded before they are written, and then a half goes up
+const rounded = suffix => value => value == null ? dash : number(Math.sign(value) * Math.round(Math.abs(value))) + suffix
+export const temp = rounded('°')
+export const speed = rounded(' km/h')
 export const consumption = unit(' Wh/km', 0)
 
 // no thousands space, like the app

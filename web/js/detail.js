@@ -153,6 +153,9 @@ function steps() {
 
 // routes is the run the entry belongs to. the list loads on its own, and when it
 // arrives after the page only the way on from here has changed
+const frame = (title, sheet) => html`<header class="bar"><div class="title"><a class="disc back" href="#/timeline" aria-label="Back">${icon('left')}</a>
+    <h1 class="cut">${title}</h1><span class="end">${steps()}</span></div></header><div class="sheet">${sheet}</div>`
+
 export async function showDetail(pane, route, routes) {
   order = routes
   if (route === shown) {
@@ -161,6 +164,13 @@ export async function showDetail(pane, route, routes) {
     return
   }
   shown = route
+  // a quick answer goes straight in, a slow one must not leave the last entry standing
+  const slow = setTimeout(() => {
+    if (shown !== route) return
+    live.forEach(part => part.remove())
+    live = []
+    pane.innerHTML = frame('', html`<span class="spin" role="status" aria-label="Loading"></span>`)
+  }, 250)
   let page
   try {
     const [kind, ids] = route.split('/')
@@ -173,10 +183,10 @@ export async function showDetail(pane, route, routes) {
   } catch (error) {
     page = { title: '', markup: failure(error.message), start: () => [] }
   }
+  clearTimeout(slow)
   if (shown !== route) return
   live.forEach(part => part.remove())
-  pane.innerHTML = html`<header class="bar"><div class="title"><a class="disc back" href="#/timeline" aria-label="Back">${icon('left')}</a>
-    <h1 class="cut">${page.title}</h1><span class="end">${steps()}</span></div></header><div class="sheet">${page.markup}</div>`
+  pane.innerHTML = frame(page.title, page.markup)
   pane.scrollTop = 0
   live = page.start(pane.querySelector('.sheet'))
 }

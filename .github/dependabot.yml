@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      # a new python is lifted by hand
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]

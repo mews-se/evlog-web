@@ -2,11 +2,12 @@
 
 The look of [EVLog](https://github.com/mews-se/evlog-ios), the iPhone client for
 [TeslaMate](https://github.com/teslamate-org/teslamate), in a browser. On a phone it is laid out
-like the app, on a big screen the timeline stands beside the chosen drive or charge.
+like the app, on a big screen the list stands beside whatever is chosen in it.
 
-It has the overview and the timeline, with a page for every drive and charge. Statistics, settings
-and the pages behind the overview's tiles are not here yet. It shows one car, in kilometres,
-Celsius and kronor.
+It has the overview, the timeline with a page for every drive and charge, and the statistics: weeks,
+months and years against the ones before, charging costs, destinations, consumption by temperature
+and speed, and records. Settings and the pages behind the overview's tiles are not here yet. It
+shows one car, in kilometres, Celsius and kronor.
 
 ## Running it
 
@@ -47,7 +48,7 @@ server that has the real thing.
 | Variable | |
 |---|---|
 | `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
-| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: degradation, country, battery heater. Optional |
+| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: degradation, country, battery heater, peak charging power. Optional |
 | `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
 | `BIND`, `PORT` | `127.0.0.1` and `8767`. The image listens on every address |
 

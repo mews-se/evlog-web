@@ -1,7 +1,7 @@
 import { duration, kw } from './format.js'
 
 const minute = 6e4
-const sum = values => values.reduce((a, b) => a + b, 0)
+export const sum = values => values.reduce((a, b) => a + b, 0)
 const known = values => values.filter(v => v != null)
 const total = values => known(values).length ? sum(known(values)) : null
 const pairs = list => list.slice(1).map((next, i) => [list[i], next])
@@ -43,7 +43,7 @@ export const driveHeated = d => (d.drive_details ?? []).some(p => p.battery_info
 const heaterRunning = p => p.battery_info?.battery_heater || p.battery_info?.battery_heater_on
 const chargerPower = p => p.charger_details?.charger_power
 
-function partIsDC(c) {
+export function partIsDC(c) {
   if (c.charge_details) return c.charge_details.some(p => p.fast_charger_info?.fast_charger_present)
   // the list carries no power, but an average above 20 kW can only be DC
   return (c.charge_energy_used ?? c.charge_energy_added ?? 0) / (c.duration_min / 60 || Infinity) > 20

@@ -30,6 +30,35 @@ const nearest = (list, x) => {
   return lo > 0 && x - list[lo - 1] < list[lo] - x ? list[lo - 1] : list[lo]
 }
 
+// pointer and arrow keys pick the nearest of the given x values
+function listen(element, { xs, at, marked, onRead }) {
+  const read = event => onRead(nearest(xs, at(event.clientX - element.getBoundingClientRect().left)))
+  element.addEventListener('pointerdown', read)
+  element.addEventListener('pointermove', read)
+  // a mouse that leaves takes its reading along, a lifted finger leaves it standing
+  element.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') onRead(null) })
+  element.tabIndex = 0
+  element.addEventListener('keydown', e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (!move) return
+    e.preventDefault()
+    e.stopPropagation()
+    const stride = Math.max(1, Math.round(xs.length / 60))
+    const from = marked() == null ? 0 : xs.indexOf(nearest(xs, marked())) + move * stride
+    onRead(xs[Math.min(xs.length - 1, Math.max(0, from))])
+  })
+}
+
+function watchWidth(element, draw) {
+  let width = 0
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === width) return
+    draw(width = entry.contentRect.width)
+  })
+  observer.observe(element)
+  return observer
+}
+
 // lines over time in one frame. lines: { points: [{x, y}], tint, area, dashed }.
 // range fixes the y axis, otherwise it runs from zero to a round number above the top
 export function timeChart(element, { lines, height, range, count = 3, label, onRead }) {
@@ -68,33 +97,71 @@ export function timeChart(element, { lines, height, range, count = 3, label, onR
     if (mark != null) { rule.setAttribute('x1', px(mark)); rule.setAttribute('x2', px(mark)) }
   }
 
-  const read = event => {
-    const x = event.clientX - element.getBoundingClientRect().left
-    onRead(nearest(xs, from + x / (width - right) * (to - from)))
-  }
-  element.addEventListener('pointerdown', read)
-  element.addEventListener('pointermove', read)
-  // a mouse that leaves takes its reading along, a lifted finger leaves it standing
-  element.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') onRead(null) })
-  element.tabIndex = 0
-  element.addEventListener('keydown', e => {
-    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
-    if (!move) return
-    e.preventDefault()
-    e.stopPropagation()
-    const stride = Math.max(1, Math.round(xs.length / 60))
-    const at = mark == null ? 0 : xs.indexOf(nearest(xs, mark)) + move * stride
-    onRead(xs[Math.min(xs.length - 1, Math.max(0, at))])
-  })
-
-  const observer = new ResizeObserver(([entry]) => {
-    if (entry.contentRect.width === width) return
-    width = entry.contentRect.width
-    draw()
-  })
-  observer.observe(element)
+  listen(element, { xs, at: x => from + x / (width - right) * (to - from), marked: () => mark, onRead })
+  const observer = watchWidth(element, value => { width = value; draw() })
   return {
     mark(at) { mark = at; place() },
+    remove() { observer.disconnect() },
+  }
+}
+
+// groups along a number line. with a rule each is a pill floating at its value, so the
+// axis follows the data. without one they are columns standing on zero
+export function bandChart(element, { bands, value, color, rule, tick, unit, label, height, onRead }) {
+  const from = bands[0].from, to = bands.at(-1).to
+  const values = bands.map(value)
+  const right = 38, top = 22, bottom = 20
+  let low = 0, high = Math.max(...values), ticks
+  if (rule) {
+    // a hair above or below a line reads as on it, so the ends get some air
+    low = Math.floor(Math.min(...values, rule[0]) / 50) * 50
+    high = Math.ceil(Math.max(...values, rule[0]) / 50) * 50
+    if (Math.min(...values, rule[0]) - low < 10) low = Math.max(0, low - 25)
+    if (high - Math.max(...values, rule[0]) < 10) high += 25
+    ticks = valueTicks(low, high, Math.round((high - low) / 25)).ticks
+  } else {
+    const scale = valueTicks(0, high, 3)
+    ticks = scale.ticks
+    if (ticks.at(-1) < high) ticks.push(high = ticks.at(-1) + scale.step)
+  }
+  let width = 0, mark = null
+
+  const px = x => (x - from) / (to - from) * (width - right)
+  const py = y => top + (high - y) / (high - low) * (height - bottom - top)
+
+  const shape = (b, i) => {
+    const gap = (b.to - b.from) * 0.06, x = px(b.from + gap), w = px(b.to - gap) - x, y = py(values[i])
+    return rule
+      ? html`<rect data-band="${i}" x="${x}" y="${y - 8}" width="${w}" height="16" rx="${Math.min(8, w / 2)}" fill="${color(b)}"/>`
+      : html`<rect data-band="${i}" x="${x}" y="${y}" width="${w}" height="${Math.max(0, py(0) - y)}" rx="2" fill="currentColor" fill-opacity=".62"/>`
+  }
+
+  function draw() {
+    const count = Math.min(8, Math.max(2, Math.floor(width / 60)))
+    const along = valueTicks(from, to, count).ticks.filter(at => Number.isInteger(at) && tick(at) !== '')
+    element.innerHTML = html`<svg height="${height}" role="img" aria-label="${label}">
+      <text x="${width}" y="10" text-anchor="end">${unit}</text>
+      ${ticks.map(v => html`<line class="grid" x1="0" x2="${width - right + 4}" y1="${py(v)}" y2="${py(v)}"/><text x="${width - right + 9}" y="${py(v) + 4}">${number(v)}</text>`)}
+      ${along.map(at => html`<line class="grid dotted" x1="${px(at)}" x2="${px(at)}" y1="${top}" y2="${height - bottom}"/>
+        <text x="${px(at)}" y="${height - 3}" text-anchor="${px(at) < 12 ? 'start' : px(at) > width - right - 12 ? 'end' : 'middle'}">${tick(at)}</text>`)}
+      ${bands.map(shape)}
+      ${rule && html`<line class="level" x1="0" x2="${width - right}" y1="${py(rule[0])}" y2="${py(rule[0])}"/><text class="over" x="0" y="${py(rule[0]) - 6}">${rule[1]}</text>`}
+    </svg>`
+    fade()
+  }
+
+  function fade() {
+    for (const rect of element.querySelectorAll('[data-band]')) rect.style.opacity = mark == null || bands[rect.dataset.band] === mark ? 1 : 0.35
+  }
+
+  const middle = b => (b.from + b.to) / 2
+  listen(element, {
+    xs: bands.map(middle), at: x => from + x / (width - right) * (to - from), marked: () => mark && middle(mark),
+    onRead: x => onRead(bands.find(b => middle(b) === x) ?? null),
+  })
+  const observer = watchWidth(element, value => { width = value; draw() })
+  return {
+    mark(band) { mark = band; fade() },
     remove() { observer.disconnect() },
   }
 }

@@ -96,6 +96,8 @@ export const heaterDrives = extra('heater-drives', new Set([1, 24]), ids)
 export const heaterCharges = extra('heater-charges', new Set([2]), ids)
 export const coldCharges = extra('cold-charges', new Set([2]), ids)
 export const stillPlugged = extra('still-plugged', new Set([6]), ids)
+export const chargePeaks = extra('charge-peaks', new Map([[1, 11], [2, 153], [3, 11], [4, 11], [5, 11], [6, 11]]),
+  ([list = [], kw = []]) => new Map(list.flatMap((id, i) => kw[i] == null ? [] : [[Number(id), Number(kw[i])]])))
 export const climateMinutes = extra('climate',
   (from, to) => to - from < 36e5 ? Math.round((to - from) / 6e4 * 0.8) : null,
   columns => Number(single(columns)), (from, to) => ({ from, to }))

@@ -37,10 +37,10 @@ export function energy(value) {
   return Math.abs(value) < 1 ? number(value * 1000) + ' Wh' : kwh(value)
 }
 
-const money = new Intl.NumberFormat(locale, {
-  style: 'currency', currency, currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0,
-})
-export const cost = value => value == null ? dash : money.format(value)
+const money = [0, 2].map(decimals => new Intl.NumberFormat(locale, {
+  style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+}))
+export const cost = (value, decimals = 0) => value == null ? dash : money[decimals ? 1 : 0].format(value)
 
 // "2,9 bar" when the four agree, "2,8–2,9 bar" when they do not
 export function pressureSpan(bars) {
@@ -65,10 +65,15 @@ const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long' })
 const weekdayHour = new Intl.DateTimeFormat(locale, { weekday: 'short', hour: '2-digit' })
 // browsers write Sept, the app Sep
 const dates = options => {
-  const format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...options })
-  return { format: at => format.format(at).replace('Sept', 'Sep') }
+  const format = new Intl.DateTimeFormat(locale, { month: 'short', ...options })
+  return {
+    format: at => format.format(at).replace('Sept', 'Sep'),
+    // and 24–30 Dec without the air
+    span: (from, to) => format.formatRange(from, to).replaceAll('Sept', 'Sep').replace(/(\d)–(\d)/, '$1 – $2'),
+  }
 }
-const dayMonth = dates(), dayMonthYear = dates({ year: 'numeric' })
+const dayMonth = dates({ day: 'numeric' }), dayMonthYear = dates({ day: 'numeric', year: 'numeric' }), monthYear = dates({ year: 'numeric' })
+const wholeMonth = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' })
 
 export const startOfDay = at => new Date(at).setHours(0, 0, 0, 0)
 const sameYear = at => new Date(at).getFullYear() === new Date().getFullYear()
@@ -83,6 +88,15 @@ export function day(at) {
   if (startOfDay(at) === today) return 'Today'
   if (startOfDay(at) === startOfDay(today - 1)) return 'Yesterday'
   return `${weekday.format(at)}, ${shortDate(at)}`
+}
+
+export const date = at => dayMonthYear.format(at)
+export const month = at => wholeMonth.format(at)
+export const dateSpan = (from, to) => dayMonthYear.span(from, to)
+
+export function monthSpan(from, to) {
+  const [first, last] = [monthYear.format(from), monthYear.format(to)]
+  return first === last ? first : `${first} – ${last}`
 }
 
 export function since(at) {

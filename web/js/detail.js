@@ -143,50 +143,58 @@ function chargePage(group, climate) {
   return { title: group.address ?? 'Charge', markup, start }
 }
 
-let live = [], shown = null, order = []
+export async function entryPage(kind, ids) {
+  if (kind === 'drive') return drivePage(await api.drive(ids))
+  const parts = await Promise.all(ids.split(',').map(api.charge))
+  const group = m.chargeGroup(parts.sort((a, b) => a.start_date - b.start_date))
+  return chargePage(group, group.end != null && await api.climateMinutes(group.start, group.end))
+}
 
-function steps() {
-  const at = order.indexOf(shown)
+let live = [], shown = {}
+const places = new Map()
+
+function steps({ path, order }) {
+  if (order.length < 2) return ''
+  const at = order.indexOf(path)
   const step = (to, name, label) => html`<a class="disc" ${to ? html`href="#/${to}"` : html`aria-disabled="true"`} aria-label="${label}" title="${label}">${icon(name)}</a>`
   return html`${step(order[at - 1], 'up', 'Newer')}${step(at < 0 ? null : order[at + 1], 'down', 'Older')}`
 }
 
-// routes is the run the entry belongs to. the list loads on its own, and when it
-// arrives after the page only the way on from here has changed
-const frame = (title, sheet) => html`<header class="bar"><div class="title"><a class="disc back" href="#/timeline" aria-label="Back">${icon('left')}</a>
-    <h1 class="cut">${title}</h1><span class="end">${steps()}</span></div></header><div class="sheet">${sheet}</div>`
+// a page further in than the list beside it needs its way back on a wide screen too
+const frame = (title, sheet, page) => html`<header class="bar"><div class="title"><a class="disc back ${page.deep && 'deep'}" href="#/${page.back}" aria-label="Back">${icon('left')}</a>
+    <h1 class="cut">${title}</h1><span class="end">${steps(page)}</span></div></header><div class="sheet">${sheet}</div>`
 
-export async function showDetail(pane, route, routes) {
-  order = routes
-  if (route === shown) {
+// page: its path, where back leads, the run of entries it belongs to, how to load it
+// and the version of what it is made from. the run arrives on its own, and when that
+// is after the page only the way on from here has changed
+export async function show(pane, page) {
+  const last = shown
+  shown = page
+  if (page.path === last.path && page.version === last.version) {
     const end = pane.querySelector('.end')
-    if (end) end.innerHTML = steps()
+    if (end) end.innerHTML = steps(page)
     return
   }
-  shown = route
-  // a quick answer goes straight in, a slow one must not leave the last entry standing
-  const slow = setTimeout(() => {
-    if (shown !== route) return
+  if (last.path) places.set(last.path, pane.scrollTop)
+  const current = () => shown.path === page.path && shown.version === page.version
+  const put = (title, markup) => {
     live.forEach(part => part.remove())
     live = []
-    pane.innerHTML = frame('', html`<span class="spin" role="status" aria-label="Loading"></span>`)
-  }, 250)
-  let page
+    pane.innerHTML = frame(title, markup, shown)
+  }
+  // a quick answer goes straight in, a slow one must not leave the last entry standing
+  const slow = setTimeout(() => current() && put('', html`<span class="spin" role="status" aria-label="Loading"></span>`), 250)
+  let content
   try {
-    const [kind, ids] = route.split('/')
-    if (kind === 'drive') page = drivePage(await api.drive(ids))
-    else {
-      const parts = await Promise.all(ids.split(',').map(api.charge))
-      const group = m.chargeGroup(parts.sort((a, b) => a.start_date - b.start_date))
-      page = chargePage(group, group.end != null && await api.climateMinutes(group.start, group.end))
-    }
+    content = await page.load()
   } catch (error) {
-    page = { title: '', markup: failure(error.message), start: () => [] }
+    content = { title: '', markup: failure(error.message) }
   }
   clearTimeout(slow)
-  if (shown !== route) return
-  live.forEach(part => part.remove())
-  pane.innerHTML = frame(page.title, page.markup)
-  pane.scrollTop = 0
-  live = page.start(pane.querySelector('.sheet'))
+  if (!current()) return
+  put(content.title, content.markup)
+  // back out of an entry the list is where it was left
+  const kept = last.path === page.path || last.path?.startsWith(`${page.path}/`)
+  pane.scrollTop = kept ? places.get(page.path) ?? 0 : 0
+  live = content.start?.(pane.querySelector('.sheet')) ?? []
 }

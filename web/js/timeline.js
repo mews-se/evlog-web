@@ -1,47 +1,18 @@
 import { html } from './html.js'
 import { icon } from './icons.js'
-import { efficiencyTint, failure } from './parts.js'
+import { failure } from './parts.js'
+import { driveBody, chargeBody, chargeSummary } from './rows.js'
 import * as api from './api.js'
 import * as f from './format.js'
 import * as m from './model.js'
+import { startOf, step } from './calendar.js'
 
 const filters = { all: 'All', drive: 'Drives', charge: 'Charges' }
 const periods = { week: 'Last week', month: 'Last month', year: 'This year', all: 'All time' }
 
 function periodStart(period) {
-  const at = new Date()
-  at.setHours(0, 0, 0, 0)
-  if (period === 'week') at.setDate(at.getDate() - 7)
-  // a month back from the 31st stays inside the shorter month
-  else if (period === 'month') { const day = at.getDate(); at.setMonth(at.getMonth() - 1); if (at.getDate() !== day) at.setDate(0) }
-  else if (period === 'year') at.setMonth(0, 1)
-  else return null
-  return at.getTime()
-}
-
-const chip = (text, tint = 'plain', name) => html`<span class="chip ${tint}">${name && icon(name)}${text}</span>`
-const heaterChip = html`<span class="chip red" title="Battery heater">${icon('heat', '', 'Battery heater')}</span>`
-
-function driveBody(drive, heated) {
-  const efficiency = m.driveEfficiency(drive), battery = f.battery(drive.battery_details)
-  return html`<p class="head"><span>${f.time(drive.start_date)} – ${f.time(drive.end_date)}</span><span class="push blue">${f.distance(m.driven(drive))}</span></p>
-    <p class="second"><span class="cut">${drive.start_address ?? 'Unknown'} → ${drive.end_address ?? 'Unknown'}</span></p>
-    <div class="chips">${chip(f.duration(drive.duration_min))}
-      ${efficiency != null && chip(f.pct(efficiency, 0), efficiencyTint(efficiency))}
-      ${battery && chip(battery, 'green')}
-      ${heated && heaterChip}</div>`
-}
-
-function chargeBody(group, heated) {
-  const tint = group.isDC ? 'red' : 'green', battery = f.battery(group.battery), joined = group.parts.length > 1
-  return html`<p class="head"><span class="cut">${group.address ?? 'Unknown location'}</span>
-      <span class="push kind ${tint}">${group.isDC ? 'DC' : 'AC'}</span><span class="${tint}">+${f.kwh(group.added)}</span></p>
-    <p class="second">${f.time(group.start)} – ${f.time(group.end)}</p>
-    <div class="chips">${chip(f.duration(joined ? group.pluggedMinutes : group.minutes))}
-      ${joined && chip(`×${group.parts.length}`, tint, 'parts')}
-      ${battery && chip(battery, 'green')}
-      ${group.cost != null && chip(f.cost(group.cost), 'blue')}
-      ${heated && heaterChip}</div>`
+  const today = startOf('day', Date.now())
+  return { week: step('week', today, -1), month: step('month', today, -1), year: startOf('year', today) }[period] ?? null
 }
 
 const quiet = (title, figures, below) => html`<p><span>${title}</span><span class="push num second">${figures}</span></p>
@@ -68,13 +39,6 @@ const day = d => html`<section class="day"><h2><span class="cut">${f.day(d.date)
     ${d.km != null && html`<span class="num">${icon('road')}${f.distance(d.km, d.km < 10 ? 1 : 0)}</span>`}
     ${d.kWh != null && html`<span class="num">${icon('bolt')}${f.kwh(d.kWh)}</span>`}</h2>
   <div class="card rows">${d.entries.map(e => row[e.kind](e))}</div></section>`
-
-function summary(groups, title) {
-  const t = m.chargeTotals(groups)
-  const item = (label, value, tint) => html`<div><dt>${label}</dt><dd class="num ${tint}">${value}</dd></div>`
-  return html`<div class="card summary"><p>${title}<span><span class="green">${t.ac} % AC</span> / <span class="red">${t.dc} % DC</span></span></p>
-    <dl>${item('Cost', f.cost(t.cost), 'blue')}${item('Energy', f.kwh(t.energy), 'green')}${item('Charges', t.count, '')}</dl></div>`
-}
 
 export class Timeline {
   filter = 'all'
@@ -154,11 +118,13 @@ export class Timeline {
     const from = periodStart(this.period) ?? days.at(-1)?.entries.at(-1).start
     this.pane.querySelector('#reach').textContent = from == null ? '' : `From ${f.shortDate(from)}`
     this.pane.querySelector('#days').innerHTML = days.length
-      ? html`${this.filter === 'charge' && summary(this.groups, periods[this.period])}${days.map(day)}
+      ? html`${this.filter === 'charge' && chargeSummary(this.groups, periods[this.period])}${days.map(day)}
         <p class="foot">${this.period === 'all' ? 'That is everything TeslaMate has recorded.' : 'Older entries are outside the period.'}</p>`
       : html`<div class="empty">${icon('timeline')}<b>${this.period === 'all' ? 'No activity yet' : 'Nothing in this period'}</b>${this.period !== 'all' && 'Choose a longer period above.'}</div>`
     this.onChange()
   }
+
+  get first() { return this.routes[0] ?? null }
 
   // brings the entry into view the first time it is chosen, not when the list reloads
   select(route) {

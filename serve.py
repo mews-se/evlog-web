@@ -82,6 +82,11 @@ QUERIES = {
           where s.charging_process_id = c.id order by s.date limit 1
         ) first on true
         where c.car_id = {car} and first.charge_energy_added > 0.5"""),
+    # the charge list has no power in it
+    "charge-peaks": (900, """
+        select s.charging_process_id::text, max(s.charger_power)::text from charges s
+        join charging_processes c on c.id = s.charging_process_id
+        where c.car_id = {car} group by s.charging_process_id"""),
     # minutes with the climate on while the car stood charging
     "climate": (0, """
         select round(sum(gap) / 60)::text from (

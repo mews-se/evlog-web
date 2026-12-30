@@ -1,0 +1,39 @@
+# <img src="web/icon.png" alt="" width="40"> EVLog for the web
+
+The look of [EVLog](https://github.com/mews-se/evlog-ios), the iPhone client for
+[TeslaMate](https://github.com/teslamate-org/teslamate), in a browser. On a phone it is laid out
+like the app, on a big screen the timeline stands beside the chosen drive or charge.
+
+It has the overview and the timeline, with a page for every drive and charge. Statistics, settings
+and the pages behind the overview's tiles are not here yet. It shows one car, in kilometres,
+Celsius and kronor.
+
+## Running it
+
+Python 3.9 or later, nothing to install:
+
+```
+TESLAMATEAPI_URL=http://teslamate.lan:8080 GRAFANA_URL=http://teslamate.lan:3000 python3 serve.py
+```
+
+Then open http://localhost:8767. Without any addresses it shows the app's example data, and so does
+`?demo` in the address on a server that has the real thing.
+
+| Variable | |
+|---|---|
+| `TESLAMATEAPI_URL` | [teslamateapi](https://github.com/tobiasehlert/teslamateapi), where the drives and charges come from |
+| `GRAFANA_URL` | TeslaMate's Grafana with `GF_AUTH_ANONYMOUS_ENABLED=true`, for what teslamateapi does not carry: degradation, country, battery heater. Optional |
+| `TESLAMATE_URL` | TeslaMate itself, so that a charge's cost links to the page where it is typed in. Optional |
+| `BIND`, `PORT` | `127.0.0.1` and `8767` |
+
+`serve.py` only reads. It passes on a handful of teslamateapi's paths and answers the rest from
+queries written in the file; the browser cannot send a query of its own.
+
+There is no login. Anyone who reaches the page sees where the car has been, so keep it on your own
+network or behind a VPN. The map tiles come from OpenStreetMap, which can tell roughly which areas
+are looked at.
+
+## License
+
+[MIT](LICENSE). This is an unofficial community tool, not affiliated with, endorsed by, or supported
+by the TeslaMate project or Tesla.
